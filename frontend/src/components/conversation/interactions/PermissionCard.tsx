@@ -39,27 +39,27 @@ export function PermissionCard({ interaction, submitting, selectedOption, select
     const labelKey = presentation?.optionLabelKeys?.[value];
     return { label: labelKey ? t(labelKey, { defaultValue: fallback }) : fallback, value };
   });
-  return <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="rounded-card border border-accent/30 bg-accent/5 p-4 animate-fadeIn outline-none" role="alertdialog" aria-labelledby={`permission-${interaction.requestId}`}>
+  return <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="ui-card rounded-large border-accent-border bg-surface-raised p-5 shadow-card outline-none" role="alertdialog" aria-labelledby={`permission-${interaction.requestId}`}>
     <div className="flex items-start gap-3">
-      <span className="mt-0.5 rounded-full bg-accent/10 p-1.5 text-accent"><ShieldCheck size={16} aria-hidden /></span>
+      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-input bg-accent-soft text-accent"><ShieldCheck size={16} aria-hidden /></span>
       <div className="min-w-0 flex-1">
-        <div id={`permission-${interaction.requestId}`} className="text-xs font-semibold uppercase tracking-wide text-accent">{t("interaction.approvalRequired")}</div>
-        <div className="mt-1 text-sm font-medium text-text">{title}</div>
-        {message && <div className="mt-1 text-sm leading-relaxed text-muted">{message}</div>}
-        {(interaction.scope || interaction.effect) && <dl className="mt-3 grid gap-1.5 text-xs sm:grid-cols-[auto_1fr]">
+        <div id={`permission-${interaction.requestId}`} className="text-ui-caption font-semibold text-accent">{t("interaction.approvalRequired")}</div>
+        <div className="mt-1 text-ui-body font-semibold text-text">{title}</div>
+        {message && <div className="mt-1 text-ui-label leading-relaxed text-muted">{message}</div>}
+        {(interaction.scope || interaction.effect) && <dl className="mt-3 grid gap-1.5 text-ui-caption sm:grid-cols-[auto_1fr]">
           {interaction.scope && <><dt className="font-medium text-muted">{t("interaction.scope")}</dt><dd className="text-text">{interaction.scope}</dd></>}
           {interaction.effect && <><dt className="font-medium text-muted">{t("interaction.effect")}</dt><dd className="text-text">{interaction.effect}</dd></>}
         </dl>}
       </div>
     </div>
     {interaction.method === "select" && options.length > 0 ? <div className="mt-4 flex flex-wrap justify-end gap-2">
-      {options.map((option) => <button type="button" key={`${option.label}-${option.value}`} disabled={submitting} onClick={() => onRespond({ value: option.value })} className="inline-flex items-center gap-1.5 rounded-input border border-border bg-surface px-3 py-1.5 text-xs text-text hover:border-accent disabled:opacity-50">
+      {options.map((option) => <button type="button" key={`${option.label}-${option.value}`} disabled={submitting} onClick={() => onRespond({ value: option.value })} className="inline-flex h-nav items-center gap-1.5 rounded-input border border-border bg-surface-raised px-3 text-ui-caption text-text transition-colors hover:border-accent-border hover:bg-surface-hover disabled:opacity-50">
         {submitting && selectedOption === option.value && <Loader2 size={12} className="animate-spin" />}{option.label}
       </button>)}
     </div> : <div className="mt-4 flex justify-end gap-2">
-      <button type="button" disabled={submitting} onClick={() => onRespond({ confirmed: false })} className="inline-flex items-center gap-1.5 rounded-input border border-border px-3 py-1.5 text-xs text-text hover:bg-surface-2 disabled:opacity-50">{submitting && selectedConfirmation === false && <Loader2 size={12} className="animate-spin" />}{t("interaction.deny")}</button>
-      <button type="button" disabled={submitting} onClick={() => onRespond({ confirmed: true })} className="inline-flex items-center gap-1.5 rounded-input bg-accent-fill px-3 py-1.5 text-xs text-accent-fg disabled:opacity-50">{submitting && selectedConfirmation === true && !selectedAlwaysAllow && <Loader2 size={12} className="animate-spin" />}{t("interaction.allowOnce")}</button>
-      {interaction.mcpGrant && <button type="button" title={t("interaction.allowAlwaysScope")} disabled={submitting} onClick={() => onRespond({ confirmed: true, alwaysAllow: true })} className="inline-flex items-center gap-1.5 rounded-input border border-accent/50 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/15 disabled:opacity-50">{submitting && selectedAlwaysAllow && <Loader2 size={12} className="animate-spin" />}{t("interaction.allowAlways")}</button>}
+      <button type="button" disabled={submitting} onClick={() => onRespond({ confirmed: false })} className="inline-flex h-nav items-center gap-1.5 rounded-input border border-border bg-surface-raised px-3 text-ui-caption text-text transition-colors hover:bg-surface-hover disabled:opacity-50">{submitting && selectedConfirmation === false && <Loader2 size={12} className="animate-spin" />}{t("interaction.deny")}</button>
+      <button type="button" disabled={submitting} onClick={() => onRespond({ confirmed: true })} className="inline-flex h-nav items-center gap-1.5 rounded-input bg-accent-fill px-3.5 text-ui-caption font-medium text-accent-fg shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50">{submitting && selectedConfirmation === true && !selectedAlwaysAllow && <Loader2 size={12} className="animate-spin" />}{t("interaction.allowOnce")}</button>
+      {interaction.mcpGrant && <button type="button" title={t("interaction.allowAlwaysScope")} disabled={submitting} onClick={() => onRespond({ confirmed: true, alwaysAllow: true })} className="inline-flex h-nav items-center gap-1.5 rounded-input border border-accent-border bg-accent-soft px-3 text-ui-caption font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50">{submitting && selectedAlwaysAllow && <Loader2 size={12} className="animate-spin" />}{t("interaction.allowAlways")}</button>}
     </div>}
   </div>;
 }
