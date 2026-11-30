@@ -171,7 +171,7 @@ export function SettingsContent({ scope, onClose, initialTab="general" }: { scop
         <nav role="tablist" aria-orientation="vertical" aria-label={t("nav.settings")} onKeyDown={handleNavKeyDown} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
           {TABS.map((item) => (
             <div key={item.id} className="shrink-0">
-            {GROUP_STARTS[item.id] && <p role="presentation" className={cn("px-2.5 pb-1.5 text-[11.5px] font-medium text-muted/85", item.id !== "general" && "mt-4 border-t border-faint pt-3")}>{t(GROUP_STARTS[item.id]!)}</p>}
+            {GROUP_STARTS[item.id] && <p role="presentation" className={cn("px-2.5 pb-1.5 text-[11.5px] font-medium text-muted", item.id !== "general" && "mt-4 border-t border-faint pt-3")}>{t(GROUP_STARTS[item.id]!)}</p>}
             <button
               type="button"
               role="tab"

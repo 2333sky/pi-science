@@ -191,10 +191,10 @@ export function WorkspaceSessionList({ cwd, query = "" }: { cwd: string; query?:
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5" aria-label={t("sidebar.sessionList")}>
         {groups.length === 0 && (
-          <p className="px-2.5 py-6 text-center text-ui-caption text-muted/80">{t(query.trim() ? "sidebar.noMatches" : "conversation.noSessions")}</p>
+          <p className="px-2.5 py-6 text-center text-ui-caption text-muted">{t(query.trim() ? "sidebar.noMatches" : "conversation.noSessions")}</p>
         )}
         {groups.map(group => <section key={group.key} className="mb-3.5">
-          <h2 className="px-2.5 pb-1.5 pt-1 text-[11.5px] font-medium text-muted/85">{t(`sidebar.${group.key}`)}</h2>
+          <h2 className="px-2.5 pb-1.5 pt-1 text-[11.5px] font-medium text-muted">{t(`sidebar.${group.key}`)}</h2>
           <div className="space-y-0.5">
           {group.sessions.map(session => {
             const isCurrent = currentSessionId === session.id;

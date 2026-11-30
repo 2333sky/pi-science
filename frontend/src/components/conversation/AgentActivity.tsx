@@ -260,7 +260,7 @@ function ThinkingRow({ block }: { block: ThinkingBlock }) {
     <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setExpanded((value) => !value)} className={cn(styles.toolButton, "flex min-h-primary max-w-full items-center gap-2 rounded-input py-2 text-left text-ui-label text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-control")}>
       {running ? <span aria-hidden className={cn(styles.liveBeacon, "bg-accent")} /> : <span data-activity-kind="reasoning" className="relative z-[1] flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-bg text-muted"><Brain size={14} aria-hidden /></span>}
       <span className={cn("min-w-0 truncate", running && styles.liveShimmerText)}>{t(running ? "conversation.activity.thinking" : "conversation.activity.reasoning")}</span>
-      {liveTail && <span aria-hidden className="hidden min-w-0 flex-1 truncate text-right font-mono text-ui-micro text-muted/85 sm:block">{liveTail}</span>}
+      {liveTail && <span aria-hidden className="hidden min-w-0 flex-1 truncate text-right font-mono text-ui-micro text-muted sm:block">{liveTail}</span>}
       {duration && <span aria-hidden="true" className="shrink-0 font-mono text-ui-micro tabular-nums text-muted">{duration}</span>}
       {running && <LiveStepElapsed since={block.startedAt} />}
       <ChevronRight size={12} aria-hidden className={cn(styles.chevron, "shrink-0 transition-transform", expanded && "rotate-90")} />
@@ -469,7 +469,7 @@ function TraceItem({ block, live, cwd }: { block: ToolCallBlock; live: boolean; 
     <button type="button" disabled={!hasDetails} aria-expanded={hasDetails ? expanded : undefined} onClick={() => hasDetails && setExpanded((value) => !value)} className={cn(styles.toolButton, "flex min-h-primary max-w-full items-center gap-2 rounded-input py-2 text-left text-ui-label text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default sm:min-h-control")}>
       {running ? <span aria-hidden className={cn(styles.liveBeacon, "bg-accent")} /> : block.status === "error" ? <span className="relative z-[1] flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-bg"><CircleX size={14} aria-hidden className="shrink-0 text-error-text" /></span> : <span className="relative z-[1] flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-bg"><ActivityCategoryIcon block={block} className="text-muted" /></span>}
       <span className="min-w-0 flex-1"><span className={cn("block max-w-[52ch] truncate", running && styles.liveShimmerText)} title={compact.title}>{compact.title}</span></span>
-      {secondary && <span className={cn("min-w-0 truncate text-right text-muted", streamingTail ? "hidden flex-1 font-mono text-ui-micro text-muted/85 sm:block" : "max-w-[40%] text-xs font-normal")}>{secondary}</span>}
+      {secondary && <span className={cn("min-w-0 truncate text-right text-muted", streamingTail ? "hidden flex-1 font-mono text-ui-micro sm:block" : "max-w-[40%] text-xs font-normal")}>{secondary}</span>}
       {recovered && <span className="shrink-0 rounded-full bg-warn-fill px-1.5 py-0.5 text-[10px] font-medium text-white">{t("conversation.activity.recoveredAfterRetry")}</span>}
       {compact.fileChange ? <span
         aria-label={t("conversation.activity.lineChanges", { additions: compact.fileChange.additions, deletions: compact.fileChange.deletions })}
