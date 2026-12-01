@@ -40,27 +40,27 @@ Chromium 1248，DPR1，en-US/UTC，reducedMotion，时钟冻结 `2026-08-15T12:0
 
 | 场景 | raw |
 |---|---|
-| Memory 编辑器 1024 | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/memory-editor-1024.png |
-| Memory 编辑器 375 | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/memory-editor-375.png |
-| Create project | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/project-create-1024.png |
-| Rename conversation | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/rename-session-1024.png |
-| 审批模式确认 | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/approval-confirm-1024.png |
-| Connect model service | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/connect-model-1024.png |
-| Settings 主弹窗（对照） | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/settings-main-1024.png |
-| Memory 筛选 sheet（对照） | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/memory-filters-375.png |
+| Memory 编辑器 1024 | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/memory-editor-1024.png |
+| Memory 编辑器 375 | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/memory-editor-375.png |
+| Create project | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/project-create-1024.png |
+| Rename conversation | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/rename-session-1024.png |
+| 审批模式确认 | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/approval-confirm-1024.png |
+| Connect model service | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/connect-model-1024.png |
+| Settings 主弹窗（对照） | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/settings-main-1024.png |
+| Memory 筛选 sheet（对照） | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/memory-filters-375.png |
 
 4× 裁图（每场景 title / close 两张，窗口 y=弹窗 top−16、title x=弹窗 left−16 宽 388、close x=弹窗 right−84 宽 104，4× NEAREST）：
 
 | 场景 | title 裁图 | close 裁图 |
 |---|---|---|
-| Memory 编辑器 1024 | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/memory-editor-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/memory-editor-1024-close-4x.png |
-| Memory 编辑器 375 | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/memory-editor-375-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/memory-editor-375-close-4x.png |
-| Create project | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/project-create-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/project-create-1024-close-4x.png |
-| Rename conversation | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/rename-session-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/rename-session-1024-close-4x.png |
-| 审批模式确认 | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/approval-confirm-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/approval-confirm-1024-close-4x.png |
-| Connect model service | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/connect-model-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/connect-model-1024-close-4x.png |
-| Settings 主弹窗（对照） | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/settings-main-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/settings-main-1024-close-4x.png |
-| Memory 筛选 sheet（对照） | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/memory-filters-375-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/__SHA__/pr-293/header-sweep-after/crops/memory-filters-375-close-4x.png |
+| Memory 编辑器 1024 | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/memory-editor-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/memory-editor-1024-close-4x.png |
+| Memory 编辑器 375 | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/memory-editor-375-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/memory-editor-375-close-4x.png |
+| Create project | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/project-create-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/project-create-1024-close-4x.png |
+| Rename conversation | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/rename-session-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/rename-session-1024-close-4x.png |
+| 审批模式确认 | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/approval-confirm-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/approval-confirm-1024-close-4x.png |
+| Connect model service | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/connect-model-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/connect-model-1024-close-4x.png |
+| Settings 主弹窗（对照） | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/settings-main-1024-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/settings-main-1024-close-4x.png |
+| Memory 筛选 sheet（对照） | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/memory-filters-375-title-4x.png | https://raw.githubusercontent.com/2333sky/pi-science/f7d1d37c32ebe95dfafc0bdbc429dc739fb71358/pr-293/header-sweep-after/crops/memory-filters-375-close-4x.png |
 
 ## 未覆盖
 
