@@ -1,0 +1,560 @@
+import { useEffectEvent, useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { scienceKind, type ScienceKind } from "@pi-science/contracts/viewers";
+import {
+  panelSchema,
+  workbenchSchema,
+  type SavedBoard,
+  type Panel,
+  type Workbench,
+} from "@pi-science/contracts/workbench";
+import type { Inspector } from "@/types/thread";
+import { ApiError, apiRequest } from "@/lib/client/api";
+import { ViewerHost } from "./ViewerHost";
+import { CoordinateHub, type Status } from "./hub";
+import { sourceUrl, probe } from "./data";
+
+type Entry = Extract<Inspector, { variant: "workbench" }>;
+type Summary = { id: string; revision: number; title: string };
+function makePanel(path: string, sha256?: string) {
+  return panelSchema.safeParse({
+    id: crypto.randomUUID(),
+    source: { path, sha256, binding: sha256 ? "artifact" : "live" },
+    viewerId: "science." + (scienceKind(path) ?? "msa"),
+    settingsVersion: 1,
+  });
+}
+
+function PanelView({
+  cwd,
+  board,
+  panel,
+  hub,
+}: {
+  cwd: string;
+  board: string;
+  panel: Panel;
+  hub: CoordinateHub;
+}) {
+  const { t } = useTranslation();
+  const url = sourceUrl(cwd, board, panel.source);
+  const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping);
+  const [stale, setStale] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    setStale(false);
+    const abort = new AbortController();
+    const urls = [!panel.source.sha256 && url, !panel.mapping?.sha256 && mappingUrl].filter(
+      (v): v is string => !!v,
+    );
+    if (!urls.length) return;
+    let baseline: string[] | undefined;
+    async function check() {
+      try {
+        const tags = await Promise.all(urls.map((u) => probe(u, abort.signal)));
+        if (abort.signal.aborted) return;
+        if (!baseline) baseline = tags.map((tag) => tag ?? "");
+        else if (tags.some((tag, i) => tag && tag !== baseline![i])) setStale(true);
+      } catch {
+        if (!abort.signal.aborted) setStale(true);
+      }
+    }
+    void check();
+    const timer = setInterval(() => void check(), 10000);
+    window.addEventListener("focus", check);
+    return () => {
+      abort.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [url, mappingUrl, reload, panel.source.sha256, panel.mapping?.sha256]);
+  if (stale)
+    return (
+      <button onClick={() => setReload((n) => n + 1)}>
+        {t("science.stale")} · {t("science.reload")}
+      </button>
+    );
+  return (
+    <ViewerHost
+      key={url}
+      kind={panel.viewerId.slice(8) as ScienceKind}
+      filename={panel.source.path.split("/").pop()!}
+      url={url}
+      mappingUrl={mappingUrl}
+      column={panel.column}
+      hub={hub}
+      id={panel.id}
+    />
+  );
+}
+
+export default function ScientificWorkbench({
+  data,
+  controls,
+}: {
+  data: Entry;
+  controls?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { cwd } = data;
+  const [board, setBoard] = useState<SavedBoard>(() => ({
+    id: crypto.randomUUID(),
+    revision: 0,
+    spec: { title: data.title, template: "auto", panels: [] },
+  }));
+  const { spec, id, revision } = board;
+  const { panels, template } = spec;
+  const [list, setList] = useState<Summary[]>([]);
+  const [path, setPath] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [active, setActive] = useState("");
+  const [narrow, setNarrow] = useState(true);
+  const [statuses, setStatuses] = useState<Record<string, Status>>({});
+  const [hub] = useState(
+    () => new CoordinateHub((key, status) => setStatuses((prev) => ({ ...prev, [key]: status }))),
+  );
+  const root = useRef<HTMLDivElement>(null);
+  const [conflict, setConflict] = useState(false);
+  const sync = useEffectEvent((event: Event) => {
+    const next = (event as CustomEvent<Summary & { cwd: string }>).detail;
+    if (next.cwd !== cwd) return;
+    loadList();
+    if (next.id !== id || next.revision <= revision) return;
+    if (dirty || busy) setConflict(true);
+    else void run(() => open(id));
+  });
+  useEffect(() => {
+    const listener = (event: Event) => sync(event);
+    window.addEventListener("workbench.synced", listener);
+    return () => window.removeEventListener("workbench.synced", listener);
+  }, []);
+  const processed = useRef("");
+  const pending = useRef<{ board: SavedBoard; request: string } | null>(null);
+  const api = (suffix = "") => "/api/workbenches" + suffix + "?" + new URLSearchParams({ cwd });
+  const refresh = () => apiRequest<Summary[]>(api()).then(setList);
+  const loadList = useEffectEvent(() => {
+    void refresh().catch(() => setError(t("science.failed")));
+  });
+  useEffect(() => {
+    loadList();
+  }, [cwd]);
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry!.contentRect.width < 760));
+    observer.observe(root.current!);
+    return () => observer.disconnect();
+  }, []);
+  function edit(patch: Partial<Workbench>) {
+    setDirty(true);
+    setError("");
+    setBoard((b) => ({ ...b, spec: { ...b.spec, ...patch } }));
+  }
+  function add(path: string, sha?: string) {
+    const result = makePanel(path, sha);
+    if (!result.success || panels.length >= 8) return setError(t("science.invalid"));
+    edit({ panels: [...panels, result.data] });
+    setActive(result.data.id);
+    setPath("");
+  }
+  const addFromPreview = useEffectEvent(() => {
+    if (data.boardId) {
+      const key = data.boardId;
+      if (!dirty || window.confirm(t("science.discard"))) void run(() => open(key));
+    } else if (data.path) add(data.path, data.sha256);
+  });
+  useEffect(() => {
+    if (busy || processed.current === data.token) return;
+    processed.current = data.token;
+    addFromPreview();
+  }, [data.token, busy]);
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setConflict(true);
+      else setError(t("science.failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function open(key: string) {
+    const next = await apiRequest<SavedBoard>(api("/" + key));
+    setBoard({ ...next, spec: workbenchSchema.parse(next.spec) });
+    setActive("");
+    setMaximized("");
+    setConflict(false);
+    setDirty(false);
+    setStatuses({});
+  }
+  async function save() {
+    if (!workbenchSchema.safeParse(spec).success) return setError(t("science.invalid"));
+    if (pending.current?.board !== board) pending.current = { board, request: crypto.randomUUID() };
+    await apiRequest(api(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        expected_revision: revision,
+        request_id: pending.current.request,
+        spec,
+      }),
+    });
+    await open(id);
+    await refresh();
+  }
+  function reset() {
+    setConflict(false);
+    setDirty(false);
+    setActive("");
+    setError("");
+    setBoard({
+      id: crypto.randomUUID(),
+      revision: 0,
+      spec: { title: data.title, template: "auto", panels: [] },
+    });
+  }
+  const [maximized, setMaximized] = useState("");
+  const tabs =
+    (narrow && panels.length > 2) ||
+    template === "single" ||
+    panels.some((p) => p.id === maximized);
+  const selected = panels.some((p) => p.id === active) ? active : panels[0]?.id;
+  const start = tabs
+    ? 0
+    : Math.floor(
+        Math.max(
+          0,
+          panels.findIndex((p) => p.id === selected),
+        ) / 4,
+      ) * 4;
+  const visible = Math.min(4, panels.length - start);
+  const rows = narrow || template === "rows-2";
+  const cols = visible < 2 || tabs ? 1 : visible >= 3 ? 2 : rows ? 1 : 2;
+  const count = tabs ? 1 : visible >= 3 ? 2 : Math.max(1, visible / cols);
+  const tracks = (n: number, r = 0.5) =>
+    n === 1 ? "minmax(0,1fr)" : "minmax(0," + r + "fr) minmax(0," + (1 - r) + "fr)";
+  const input = "rounded border border-border bg-surface px-2 py-1";
+  return (
+    <div ref={root} className="flex h-full flex-col gap-2 p-2 text-xs text-text">
+      <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-center gap-2">
+        <input
+          aria-label={t("science.title")}
+          className={input + " w-32 grow"}
+          maxLength={120}
+          value={spec.title}
+          onChange={(e) => edit({ title: e.target.value })}
+        />
+        <span>
+          {revision ? "v" + revision : ""}
+          {dirty ? " *" : ""}
+        </span>
+        <button
+          className={input}
+          disabled={!dirty || !panels.length}
+          onClick={() => void run(save)}
+        >
+          {t("science.save")}
+        </button>
+        <select
+          className={input + " max-w-40"}
+          aria-label={t("science.open")}
+          value=""
+          onChange={(e) => {
+            const key = e.target.value;
+            if (dirty && !window.confirm(t("science.discard"))) return;
+            if (key === "new") reset();
+            else void run(() => open(key));
+          }}
+        >
+          <option value="" disabled>
+            {t("science.open")}
+          </option>
+          <option value="new">{t("science.new")}</option>
+          {list.map((s) => (
+            <option value={s.id} key={s.id}>
+              {s.title} · v{s.revision}
+            </option>
+          ))}
+        </select>
+        {!!revision && (
+          <button
+            onClick={() => {
+              if (window.confirm(t("science.delete")))
+                void run(async () => {
+                  await apiRequest(api("/" + id) + "&revision=" + revision, { method: "DELETE" });
+                  reset();
+                  await refresh();
+                });
+            }}
+          >
+            {t("science.remove")}
+          </button>
+        )}
+        {controls}
+        <form
+          className="flex w-full gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add(path.trim());
+          }}
+        >
+          <input
+            className={input + " min-w-0 flex-1"}
+            aria-label={t("science.path")}
+            placeholder={t("science.path")}
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+          />
+          <button disabled={!path || panels.length >= 8}>{t("science.append")}</button>
+          <select
+            className={input}
+            aria-label={t("science.layout")}
+            value={template}
+            onChange={(e) => edit({ template: e.target.value as Workbench["template"] })}
+          >
+            {(
+              [
+                "auto",
+                "single",
+                "cols-2",
+                "rows-2",
+                "main-left-2",
+                "main-top-2",
+                "grid-2x2",
+              ] as const
+            ).map((k) => (
+              <option key={k} value={k}>
+                {t(`science.${k}`)}
+              </option>
+            ))}
+          </select>
+        </form>
+      </fieldset>
+      {conflict && (
+        <div role="alert">
+          {t("science.conflict")}
+          <button className={input} onClick={() => setConflict(false)}>
+            {t("science.keep")}
+          </button>
+          <button className={input} onClick={() => void run(() => open(id))}>
+            {t("science.reload")}
+          </button>
+          <button
+            className={input}
+            onClick={() => {
+              setBoard({
+                ...board,
+                id: crypto.randomUUID(),
+                revision: 0,
+                spec: {
+                  ...spec,
+                  panels: panels.map((p) => ({
+                    ...p,
+                    source:
+                      p.source.binding === "snapshot"
+                        ? { path: p.source.path, binding: "live" }
+                        : p.source,
+                    mapping:
+                      p.mapping?.binding === "snapshot"
+                        ? { path: p.mapping.path, binding: "live" }
+                        : p.mapping,
+                  })),
+                },
+              });
+              setConflict(false);
+              setDirty(true);
+            }}
+          >
+            {t("science.copy")}
+          </button>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="text-error-text">
+          {error}
+        </div>
+      )}
+      {(tabs || panels.length > 4) && (
+        <div className="flex gap-2">
+          {panels.map((p) => (
+            <button
+              className="truncate aria-pressed:font-bold"
+              aria-pressed={selected === p.id}
+              key={p.id}
+              onClick={() => {
+                setActive(p.id);
+                setMaximized("");
+              }}
+            >
+              {p.source.path}
+            </button>
+          ))}
+        </div>
+      )}
+      <div
+        className="relative grid min-h-0 flex-1 gap-2"
+        style={{
+          gridTemplateColumns: tracks(cols, spec.splitX),
+          gridTemplateRows: tracks(count, spec.splitY),
+        }}
+      >
+        {panels.map((p, index) => {
+          const main = visible === 3 && !tabs && index === start;
+          const hidden = tabs ? selected !== p.id : index < start || index >= start + 4;
+          const update = (patch: Partial<Panel>) =>
+            edit({ panels: panels.map((item) => (item === p ? { ...item, ...patch } : item)) });
+          return (
+            <section
+              key={p.id}
+              className="min-h-0 min-w-0 overflow-hidden rounded border border-border"
+              style={{
+                display: hidden ? "none" : "flex",
+                flexDirection: "column",
+                gridArea: tabs
+                  ? "1 / 1"
+                  : main
+                    ? template === "main-top-2"
+                      ? "1 / 1 / 2 / 3"
+                      : "1 / 1 / 3 / 2"
+                    : undefined,
+              }}
+            >
+              <fieldset
+                disabled={busy}
+                className="flex min-w-0 items-center gap-2 bg-surface-2 px-2 py-1"
+              >
+                <span title={p.source.path} className="flex-1 truncate">
+                  {p.source.path}
+                </span>
+                <span>
+                  {p.source.sha256 ? t("science.locked") : t(`science.${p.source.binding}`)}
+                </span>
+                <span role="status">{statuses[p.id] ? t(`science.${statuses[p.id]}`) : null}</span>
+                {panels.length > 1 && (
+                  <button
+                    aria-label={t("science.maximize")}
+                    aria-pressed={maximized === p.id}
+                    onClick={() => {
+                      setActive(p.id);
+                      setMaximized(maximized === p.id ? "" : p.id);
+                    }}
+                  >
+                    ⤢
+                  </button>
+                )}
+                {panels.length > 1 && (
+                  <button
+                    onClick={() => {
+                      const copy = panels.slice();
+                      const target = (index + 1) % copy.length;
+                      copy[index] = copy[target]!;
+                      copy[target] = p;
+                      edit({ panels: copy });
+                    }}
+                  >
+                    {t("science.swap")}
+                  </button>
+                )}
+                <button
+                  aria-label={t("science.close")}
+                  onClick={() => edit({ panels: panels.filter((item) => item !== p) })}
+                >
+                  ×
+                </button>
+              </fieldset>
+              {(p.viewerId === "science.table" || p.viewerId === "science.molecule") && (
+                <input
+                  disabled={busy}
+                  className={input}
+                  key={p.mapping?.path ?? p.column ?? ""}
+                  defaultValue={p.mapping?.path ?? p.column}
+                  placeholder={t(p.viewerId === "science.table" ? "science.column" : "science.map")}
+                  aria-label={t(p.viewerId === "science.table" ? "science.column" : "science.map")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    const value = e.target.value.trim();
+                    if (value === (p.mapping?.path ?? p.column ?? "")) return;
+                    update(
+                      p.viewerId === "science.table"
+                        ? { column: value || undefined }
+                        : { mapping: value ? { path: value, binding: "live" } : undefined },
+                    );
+                  }}
+                />
+              )}
+              <div className="min-h-0 flex-1 overflow-auto">
+                <PanelView cwd={cwd} board={id} panel={p} hub={hub} />
+              </div>
+            </section>
+          );
+        })}
+        {cols === 2 && (
+          <Divider
+            x
+            ratio={spec.splitX ?? 0.5}
+            change={(splitX) => edit({ splitX })}
+            half={visible === 3 && template === "main-top-2" ? (spec.splitY ?? 0.5) : 0}
+          />
+        )}
+        {count === 2 && (
+          <Divider
+            ratio={spec.splitY ?? 0.5}
+            change={(splitY) => edit({ splitY })}
+            half={visible === 3 && template !== "main-top-2" ? (spec.splitX ?? 0.5) : 0}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Divider({
+  x = false,
+  ratio,
+  change,
+  half,
+}: {
+  x?: boolean;
+  ratio: number;
+  change: (r: number) => void;
+  half: number;
+}) {
+  const clamp = (r: number) => Math.max(0.2, Math.min(0.8, r));
+  const pos = "calc(" + ratio * 100 + "% - 4px)";
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      aria-orientation={x ? "vertical" : "horizontal"}
+      aria-valuenow={Math.round(ratio * 100)}
+      aria-valuemin={20}
+      aria-valuemax={80}
+      className="absolute z-10 touch-none hover:bg-blue-500/20 focus-visible:bg-blue-500/30"
+      style={
+        x
+          ? { cursor: "col-resize", left: pos, top: half * 100 + "%", bottom: 0, width: 8 }
+          : { cursor: "row-resize", top: pos, left: half * 100 + "%", right: 0, height: 8 }
+      }
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const box = e.currentTarget.parentElement!.getBoundingClientRect();
+        change(clamp(x ? (e.clientX - box.left) / box.width : (e.clientY - box.top) / box.height));
+      }}
+      onDoubleClick={() => change(0.5)}
+      onKeyDown={(e) => {
+        const keys = x ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+        if (keys.includes(e.key)) {
+          e.preventDefault();
+          change(clamp(ratio + (e.key === keys[0] ? -0.05 : 0.05)));
+        }
+      }}
+    />
+  );
+}

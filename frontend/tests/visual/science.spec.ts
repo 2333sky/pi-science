@@ -1,0 +1,128 @@
+import { createHash } from "node:crypto";
+import { test, expect, waitForConversationSettled, workspaceRoute } from "./fixtures/app.fixture";
+import { VISUAL_CWD } from "./fixtures/data.mjs";
+import { previewFiles } from "./fixtures/preview-files";
+
+test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-light");
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  // Align the legacy fixture's ATOM fields to PDB columns 13–16 and 22.
+  const pdb = String(previewFiles["sample.pdb"]!.data)
+    .replace(/^(ATOM.{7})/gm, "$1 ")
+    .split("\n")
+    .map((line) =>
+      line.startsWith("ATOM") && line.slice(22, 26).trim() === "1"
+        ? line.slice(0, 26) + "B" + line.slice(27)
+        : line,
+    )
+    .join("\n");
+  const files: Record<string, string> = {
+    "demo.a3m": ">ref\nKk-V\n>other\nKA-\n",
+    "positions.csv": "pos,label\n1,first\n2,insertion\n3,missing\n",
+    "sample.pdb": pdb,
+    "mapping.json": JSON.stringify({
+      schemaVersion: 1,
+      anchorSpace: "bio.seq.ref@1",
+      adapterId: "bio.pdb-to-ref@1",
+      anchorSha256: hash("KKV"),
+      sourceSha256: hash(pdb),
+      entries: [{ ref: 1, local: { chain: "A", authSeq: 1, insCode: "B" } }],
+    }),
+  };
+  await page.route("**/api/workbenches**", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/files**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/files" && !url.searchParams.get("subdir")) {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: [
+          ...(await response.json()),
+          { path: "demo.a3m", name: "demo.a3m", isDir: false, size: 20, modified: 1755268800000 },
+        ],
+      });
+    }
+    const data = files[url.pathname.replace("/api/files/serve/", "")];
+    if (data) return route.fulfill({ body: data, headers: { ETag: hash(data) } });
+    await route.continue();
+  });
+  await page.goto(workspaceRoute(VISUAL_CWD));
+  await waitForConversationSettled(page);
+  await page
+    .locator("#workspace-context-panel")
+    .getByRole("button", { name: "Files", exact: true })
+    .click();
+  await page
+    .getByRole("region", { name: "Workspace file tree" })
+    .getByRole("button", { name: "demo.a3m" })
+    .click();
+  await expect(page.locator(".sl-ruler canvas").first()).toBeVisible();
+  await page.getByRole("button", { name: "Add to workbench" }).click();
+  await page.getByRole("button", { name: "Preview layout", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Focus file", exact: true }).click();
+  const board = page.locator('[data-variant="workbench"]');
+  const input = board.getByPlaceholder("Project file path");
+  for (const file of ["sample.pdb", "positions.csv"]) {
+    await input.fill(file);
+    await input.press("Enter");
+  }
+  const map = board.getByPlaceholder(/mapping JSON/);
+  await map.fill("mapping.json");
+  await map.press("Enter");
+  const col = board.getByPlaceholder(/position column/);
+  await col.fill("pos");
+  await col.press("Enter");
+  await expect(board.getByText(/\d+ atoms/)).toBeVisible();
+  await expect.poll(() => page.workers().length).toBeGreaterThanOrEqual(2);
+  const canvas = await board.locator(".msp-plugin canvas").first().elementHandle();
+  await board.getByRole("combobox", { name: "Layout", exact: true }).selectOption("main-top-2");
+  expect(await canvas!.evaluate((e) => e.isConnected)).toBe(true);
+  const first = board.getByRole("button", { name: /first/ });
+  await first.click();
+  await expect(board.getByText("Linked", { exact: true })).toHaveCount(3, { timeout: 5000 });
+  await board.getByRole("button", { name: /insertion/ }).click();
+  await expect(board.getByText("Unmapped", { exact: true })).toHaveCount(2);
+  await board
+    .locator(".sl-ruler canvas")
+    .first()
+    .click({ position: { x: 8, y: 8 } });
+  await expect(first).toHaveAttribute("aria-pressed", "true", { timeout: 4000 });
+  await board.getByRole("button", { name: /insertion/ }).click();
+  await board.locator('[data-seqid="0"]').first().click();
+  await expect(first).toHaveAttribute("aria-pressed", "true", { timeout: 4000 });
+  // Measure the event-to-next-frame path only after the three adapters are ready.
+  const timings = await board.evaluate(async root => {
+    const row = (text:string) => Array.from(root.querySelectorAll("button")).find(button=>button.textContent?.includes(text))!;
+    const first = row("first"), insertion = row("insertion");
+    const samples:number[]=[];
+    const frame = () => new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    for(let i=0;i<20;i++){
+      insertion.click();
+      await frame();
+      const start=performance.now();
+      first.click();
+      await frame();
+      if(Array.from(root.querySelectorAll('[role="status"]')).filter(el=>el.textContent==="Linked").length!==3)throw Error("Selection did not reach all panels");
+      samples.push(performance.now()-start);
+    }
+    return samples.sort((a,b)=>a-b);
+  });
+  console.log("Table to MSA and structure, next frame P95 (ms)",timings[18]);
+  await page.keyboard.press("Escape");
+  expect(await canvas!.evaluate((e) => e.isConnected)).toBe(true);
+  // Open five more structures. The original remains in the flat pool, and
+  // activating a suspended view must yield another lease.
+  for(let i=0;i<5;i++){
+    await input.fill("sample.pdb");
+    await input.press("Enter");
+    await expect(board.locator("section").last().getByText(/\d+ atoms/)).toBeVisible();
+  }
+  await expect(board.locator(".msp-plugin")).toHaveCount(3);
+  const paused=board.locator("section").filter({hasText:"Resume interaction"});
+  await expect(paused).toHaveCount(3);
+  await board.getByRole("button",{name:"sample.pdb",exact:true}).first().click();
+  const restore=board.getByRole("button",{name:"Resume interaction"}).first();
+  await restore.click({timeout:4000});
+  await expect(board.getByText(/\d+ atoms/).filter({visible:true})).toBeVisible();
+  await expect(board.locator(".msp-plugin")).toHaveCount(3);
+});

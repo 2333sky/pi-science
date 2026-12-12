@@ -23,6 +23,18 @@ import { buildTurnPresentations, turnBlockIds, type TurnPresentation } from "../
 import { AgentActivity } from "./AgentActivity";
 import { isLiveLifecycle } from "../../lib/conversation/turn-presentation";
 
+function WorkbenchCard({cwd,input,output}:{cwd:string;input?:Record<string,unknown>;output?:string}){
+ const {t}=useTranslation();
+ let id:unknown;
+ try{id=JSON.parse(output??"").id}catch{return null}
+ if(typeof id!=="string"||!/^([0-9a-f]{8}-)([0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))return null;
+ const boardId=id;
+ const title=typeof input?.title==="string"?input.title:t("science.title");
+ return <button type="button" className="my-2 flex items-center justify-between gap-2 rounded border border-border p-3 text-sm" onClick={()=>useUiStore.getState().openInspector({variant:"workbench",boardId,cwd,title:t("science.title"),token:crypto.randomUUID()})}>
+ <span className="truncate">{title}</span><span>{t("science.latest")}</span>
+ </button>
+}
+
 export function renderTurn(turn: TurnPresentation, codeRunner: CodeRunner, actionTextByBlock?: Map<string, string>) {
   const actionText = turn.finalAgent ? actionTextByBlock?.get(turn.finalAgent.id) : undefined;
   return <ConversationTurn key={turn.id} turn={turn} codeRunner={codeRunner} actionText={actionText} />;
@@ -56,6 +68,8 @@ const ConversationTurn = memo(function ConversationTurn({ turn, codeRunner, acti
       {visibleAgent && <AgentMessage key={visibleAgent.id} block={visibleAgent} actionText={actionText} codeRunner={codeRunner} pinnedReferences={pinnedReferences} scope={scope} />}
       {(turn.active || turn.activityBlocks.length > 0) && isLiveLifecycle(turn.lifecycle) && <AgentActivity blocks={turn.activityBlocks} lifecycle={turn.lifecycle} cwd={codeRunner?.cwd} hasFinalAnswer={Boolean(turn.finalAgent)} turnStartedAt={turn.startedAt ?? turn.user?.timestamp} part="status" />}
       {turn.systemBlocks.map((block) => <SystemBlock key={block.id} block={block} pinnedReferences={pinnedReferences} />)}
+      {turn.activityBlocks.map(block=>block.kind==="tool"&&block.status==="done"&&(block.tool==="workbench_create"||block.tool==="workbench_patch")&&codeRunner.cwd
+        ?<WorkbenchCard key={block.id} cwd={codeRunner.cwd} input={block.input} output={block.output}/>:null)}
       {turn.artifacts.map((block) => <TurnArtifactStrip key={block.id} artifacts={block.artifacts} cwd={codeRunner?.cwd} />)}
       {finalText && <ReferencedArtifactStrip text={finalText} cwd={codeRunner?.cwd} exclude={publishedPaths} />}
     </div>

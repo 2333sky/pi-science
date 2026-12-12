@@ -1,3 +1,4 @@
+import {scienceKind,type ScienceKind} from "@pi-science/contracts/viewers";
 // Turn the agent's file-writing tool calls into traceable artifacts.
 // Pure and transport-agnostic so it can be unit-tested without a live runtime.
 
@@ -143,27 +144,12 @@ export type PreviewKind =
   | "pdf"
   | "image"
   | "video"
-  | "table"
   | "markdown"
   | "text"
   | "docx"
   | "xlsx"
   | "pptx"
-  | "molecule"
-  | "mesh"
-  | "genome"
-  | "fits"
-  | "dos"
-  | "qcode"
-  | "anomaly"
-  | "bands"
-  | "phase";
-
-/** 3D mesh / CAD formats rendered by the three.js viewer. */
-const MESH_EXTS = ["stl", "obj", "ply", "gltf", "glb"];
-
-/** FITS astronomy formats rendered by the native FITS viewer. */
-const FITS_EXTS = ["fits", "fit", "fts"];
+  | ScienceKind;
 
 /** How a file should be previewed, from its extension. This is the previewer
  *  registry: native webview viewers first (pdf/html/image via the local file
@@ -180,17 +166,7 @@ export function previewKind(ext: string): PreviewKind {
   if (["docx", "docm", "dotx"].includes(e)) return "docx";
   if (["xlsx", "xlsm", "xltx"].includes(e)) return "xlsx";
   if (["pptx", "pptm", "potx"].includes(e)) return "pptx";
-  if (MESH_EXTS.includes(e)) return "mesh";
-  if (FITS_EXTS.includes(e)) return "fits";
-  if (e === "dos") return "dos";
-  if (e === "qcode") return "qcode";
-  if (e === "anom") return "anomaly";
-  if (e === "eigenval") return "bands";
-  if (e === "phase") return "phase";
-  if (["mol", "mol2", "sdf", "smi", "smiles", "cif", "mcif", "mmcif", "pdb", "pqr", "xyz", "cube"].includes(e))
-    return "molecule";
-  if (["bed", "bedgraph", "bdg", "gff", "gff3", "gtf", "vcf"].includes(e)) return "genome";
-  return "text";
+  return scienceKind(e) ?? "text";
 }
 
 /** Some scientific tools use fixed, extensionless filenames (VASP DOSCAR, …).

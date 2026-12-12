@@ -1,0 +1,133 @@
+import { AgentSessionRegistry } from "../../runtime/agent/agent-session-registry.js";
+import { signWorkbench } from "../../runtime/agent/workbench-grant.js";
+import { expect, it, vi } from "vitest";
+import fastify from "fastify";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, writeFile, rm, mkdir, truncate, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SqliteStateStore } from "../../storage/sqlite/state-store.js";
+import { WorkspaceRepository } from "../../storage/sqlite/repositories/workspace-repository.js";
+import { registerWorkbenchRoutes } from "./workbench-routes.js";
+
+it("pins project bytes across restart, serializes retries and guards revisions and ranges", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "workbench-"));
+  const cwd = join(dir, "project");
+  const db = new SqliteStateStore({ path: join(dir, "test.sqlite") });
+  const app = fastify();
+  try {
+    await mkdir(join(cwd, ".pi-science"), { recursive: true });
+    await db.start();
+    const publish = vi.fn(async () => {});
+    registerWorkbenchRoutes(app, db, new WorkspaceRepository(db), {
+      secret: "test",
+      events: { publish },
+    });
+    const path = "demo.a3m";
+    await writeFile(join(cwd, path), "abcdefgh");
+    const payload = {
+      id: randomUUID(),
+      request_id: randomUUID(),
+      expected_revision: 0,
+      spec: {
+        title: "Test",
+        template: "auto",
+        panels: [
+          { id: randomUUID(), source: { path }, viewerId: "science.msa", settingsVersion: 1 },
+        ],
+      },
+    };
+    const base = "/api/workbenches";
+    const query = "?cwd=" + encodeURIComponent(cwd);
+    const registry = new AgentSessionRegistry();
+    await registry.register(cwd, "root", "test");
+    await registry.register(cwd, "child", "test", { parentSessionId: "root", purpose: "subagent" });
+    const agent = (body: object, sessionId = "root", scope = "workspace") =>
+      app.inject({
+        method: "POST",
+        url: base + "/agent",
+        payload: body,
+        headers: {
+          "x-workbench-grant": signWorkbench(
+            "test",
+            {
+              cwd,
+              sessionId,
+              scope: scope as "workspace",
+              delegated: false,
+              expires: Date.now() + 10000,
+            },
+            body,
+          ),
+        },
+      });
+    const create = {
+      name: "workbench_create",
+      input: { request_id: randomUUID(), title: "Agent", panels: [{ files: [{ path }] }] },
+    };
+    expect((await agent(create, "child")).statusCode).toBe(403);
+    expect((await agent(create, "root", "confined")).statusCode).toBe(403);
+    expect((await agent(create, "root", "candidate")).statusCode).toBe(403);
+    expect((await agent(create)).statusCode).toBe(200);
+    expect((await agent(create)).statusCode).toBe(200);
+    expect(publish).toHaveBeenCalledTimes(1);
+    const patch = {
+      name: "workbench_patch",
+      input: {
+        workbench_id: create.input.request_id,
+        request_id: randomUUID(),
+        expected_revision: 1,
+        operations: [{ op: "rename", value: "Renamed" }],
+      },
+    };
+    expect((await agent(patch)).json().revision).toBe(2);
+    expect(
+      (
+        await agent({ name: "workbench_get", input: { workbench_id: create.input.request_id } })
+      ).json().spec.title,
+    ).toBe("Renamed");
+    const save = (body: typeof payload) =>
+      app.inject({ method: "POST", url: base + query, payload: body });
+    const [a, b] = await Promise.all([save(payload), save(payload)]);
+    expect(a.statusCode, a.body).toBe(200);
+    expect(a.json()).toEqual(b.json());
+    expect((await save({ ...payload, request_id: randomUUID() })).statusCode).toBe(409);
+    expect((await save({ ...payload, expected_revision: 1 })).statusCode).toBe(409);
+    await writeFile(join(cwd, path), "changed");
+    await db.close();
+    await db.start();
+    const url = base + "/" + payload.id;
+    const saved = (await app.inject(url + query)).json();
+    const hash = saved.spec.panels[0].source.sha256;
+    const content = url + "/content/" + hash + query + "&path=";
+    expect((await app.inject(content + "other")).statusCode).toBe(404);
+    const range = (range: string) => app.inject({ url: content + path, headers: { range } });
+    const part = await range("bytes=1-3");
+    expect(part.statusCode).toBe(206);
+    expect(part.headers["content-range"]).toBe("bytes 1-3/8");
+    expect(part.body).toBe("bcd");
+    expect((await range("bytes=-2")).body).toBe("gh");
+    expect((await range("bytes=8-")).statusCode).toBe(416);
+    expect((await app.inject(content + path)).body).toBe("abcdefgh");
+    const source = payload.spec.panels[0]!.source;
+    source.path = "../bad.a3m";
+    const update = () => save({ ...payload, request_id: randomUUID(), expected_revision: 1 });
+    expect((await update()).statusCode).toBe(400);
+    if (process.platform !== "win32") {
+      source.path = "link.a3m";
+      await symlink(path, join(cwd, source.path));
+      expect((await update()).statusCode).toBe(422);
+    }
+    source.path = path;
+    await truncate(join(cwd, path), 200 * 1024 * 1024 + 1);
+    const results = await Promise.all([update(), update()]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect((await app.inject(url + query)).json().spec.panels[0].source.binding).toBe(
+      "live-unpinned",
+    );
+  } finally {
+    await app.close();
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

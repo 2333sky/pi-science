@@ -1,3 +1,4 @@
+import {isScienceKind,viewerInput} from "@pi-science/contracts/viewers";
 import type { PreviewKind } from "./artifacts";
 
 export interface PreviewPolicy {
@@ -6,13 +7,14 @@ export interface PreviewPolicy {
   supportsCode: boolean;
 }
 
-const TEXT: PreviewKind[] = ["table", "text", "html", "markdown", "molecule", "genome", "qcode", "anomaly", "phase"];
-const BYTES: PreviewKind[] = ["docx", "xlsx", "pptx", "mesh", "fits", "dos", "bands"];
-const URL: PreviewKind[] = ["pdf", "image", "html", "video"];
+const TEXT: PreviewKind[] = ["text","html","markdown"];
+const BYTES: PreviewKind[] = ["docx","xlsx","pptx"];
+const URL: PreviewKind[] = ["pdf","image","html","video"];
 const CODE: PreviewKind[] = ["html", "markdown", "molecule", "genome"];
 
 export function previewPolicy(kind: PreviewKind): PreviewPolicy {
   const load: Array<"url" | "text" | "bytes"> = [];
+  if(isScienceKind(kind)) load.push(viewerInput[kind]);
   if (URL.includes(kind)) load.push("url");
   if (TEXT.includes(kind)) load.push("text");
   if (BYTES.includes(kind)) load.push("bytes");

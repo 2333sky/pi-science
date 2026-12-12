@@ -127,6 +127,7 @@ export function inspectorTabId(data: Inspector): string {
       return JSON.stringify([data.variant, data.filename]);
     case "notebook":
       return JSON.stringify([data.variant, data.notebookId]);
+    case "workbench": return JSON.stringify([data.variant,data.cwd]);
     case "notebook-panel":
       return data.variant;
   }

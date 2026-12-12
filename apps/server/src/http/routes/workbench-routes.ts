@@ -1,0 +1,256 @@
+import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { verifyWorkbench } from "../../runtime/agent/workbench-grant.js";
+import { AgentSessionRegistry } from "../../runtime/agent/agent-session-registry.js";
+import type { ConversationEventHub } from "../../runtime/events/conversation-event-hub.js";
+import { viewers } from "@pi-science/contracts/viewers";
+import { command, compileWorkbench } from "./workbench-compiler.js";
+import type { FastifyReply, FastifyInstance } from "fastify";
+import {
+  residueMapSchema,
+  saveSchema,
+  workbenchSchema,
+  type Panel,
+} from "@pi-science/contracts/workbench";
+import type { SqliteStateStore } from "../../storage/sqlite/state-store.js";
+import type { WorkspaceRepository } from "../../storage/sqlite/repositories/workspace-repository.js";
+import {
+  persistArtifactFile,
+  resolveArtifactContent,
+  resolveSnapshot,
+  sha256File,
+} from "../../runtime/artifacts/artifact-content-store.js";
+import { resolveSurfaceableApiFile } from "../../runtime/workspace/workspace-files.js";
+import { requireQueryWorkspace } from "../workspace-context.js";
+import { serveBytes } from "./byte-range.js";
+
+type Row = { id: string; revision: number; spec_json: string };
+function decode(row: Row) {
+  return {
+    id: row.id,
+    revision: row.revision,
+    spec: workbenchSchema.parse(JSON.parse(row.spec_json)),
+  };
+}
+function sources(row: Row) {
+  return decode(row).spec.panels.flatMap((p) => (p.mapping ? [p.source, p.mapping] : [p.source]));
+}
+async function pin(cwd: string, source: Panel["source"], previous: Row | null): Promise<void> {
+  if (source.binding === "snapshot") {
+    if (
+      !previous ||
+      !sources(previous).some(
+        (s) => s.binding === "snapshot" && s.path === source.path && s.sha256 === source.sha256,
+      )
+    )
+      throw new Error("Unknown snapshot");
+    return;
+  }
+  if (source.binding === "artifact") {
+    const resolved = await resolveArtifactContent(cwd, source.path, source.sha256!);
+    await resolved.handle.close();
+    return;
+  }
+  const file = await resolveSurfaceableApiFile(cwd, source.path);
+  const info = await stat(file);
+  if (!info.isFile()) throw new Error("Invalid input");
+  if (info.size > 200 * 1024 * 1024) {
+    source.binding = "live-unpinned";
+    return;
+  }
+  source.sha256 = await sha256File(file);
+  await persistArtifactFile(cwd, file, source.sha256);
+  source.binding = "snapshot";
+}
+
+export function registerWorkbenchRoutes(
+  app: FastifyInstance,
+  db: SqliteStateStore,
+  workspaces: WorkspaceRepository,
+  agent?: { secret?: string; events: Pick<ConversationEventHub, "publish"> },
+) {
+  const base = "/api/workbenches";
+  async function project(query: unknown) {
+    const cwd = await requireQueryWorkspace(query);
+    const location =
+      (await workspaces.getByPath(cwd)) ??
+      (await workspaces.rememberWorkspace(cwd, { touch: false }));
+    return { cwd, projectId: location.project_id };
+  }
+  const get = (projectId: string, id: string) =>
+    db.get<Row>("SELECT * FROM scientific_workbenches WHERE project_id=? AND id=?", [
+      projectId,
+      id,
+    ]);
+  const list = (projectId: string) =>
+    db.all(
+      "SELECT id,revision,json_extract(spec_json,'$.title') AS title FROM scientific_workbenches WHERE project_id=? ORDER BY updated_at DESC",
+      [projectId],
+    );
+  app.get(base, async (request) => {
+    const { projectId } = await project(request.query);
+    return list(projectId);
+  });
+  app.get<{ Params: { id: string } }>(base + "/:id", async (request, reply) => {
+    const { projectId } = await project(request.query);
+    const row = await get(projectId, request.params.id);
+    return row ? decode(row) : reply.code(404).send();
+  });
+  app.get<{ Params: { id: string; hash: string }; Querystring: { path: string } }>(
+    base + "/:id/content/:hash",
+    async (request, reply) => {
+      const { cwd, projectId } = await project(request.query);
+      const row = await get(projectId, request.params.id);
+      const source =
+        row &&
+        sources(row).find(
+          (s) =>
+            s.binding === "snapshot" &&
+            s.sha256 === request.params.hash &&
+            s.path === request.query.path,
+        );
+      if (!source) return reply.code(404).send();
+      const file = await resolveSnapshot(cwd, source.path, request.params.hash);
+      return serveBytes(file.handle, reply, "application/octet-stream", request.params.hash);
+    },
+  );
+  app.delete<{ Params: { id: string }; Querystring: { revision: string } }>(
+    base + "/:id",
+    async (request, reply) => {
+      const { projectId } = await project(request.query);
+      const result = await db.run(
+        "DELETE FROM scientific_workbenches WHERE project_id=? AND id=? AND revision=?",
+        [projectId, request.params.id, Number(request.query.revision)],
+      );
+      return reply.code(result.changes ? 204 : 409).send();
+    },
+  );
+  app.post(base, async (request, reply) => {
+    const parsed = saveSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid workbench" });
+    const { cwd, projectId } = await project(request.query);
+    const { id, request_id, expected_revision, spec } = parsed.data;
+    return save(reply, cwd, projectId, id, request_id, expected_revision, parsed.data, () => spec);
+  });
+  app.post(base + "/agent", async (request, reply) => {
+    const grant = verifyWorkbench(
+      agent?.secret ?? "",
+      request.headers["x-workbench-grant"],
+      request.body,
+    );
+    if (!grant || !agent) return reply.code(403).send();
+    const { cwd, projectId } = await project({ cwd: grant.cwd });
+    const owner = await new AgentSessionRegistry().get(cwd, grant.sessionId);
+    if (owner?.state !== "active" || owner.parentSessionId || owner.purpose !== "conversation")
+      return reply.code(403).send();
+    const parsed = command.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send();
+    const action = parsed.data;
+    if (action.name === "workbench_catalog")
+      return {
+        viewers: Object.entries(viewers).map(([kind, extensions]) => ({
+          viewer_id: "science." + kind,
+          extensions,
+        })),
+        templates: workbenchSchema.shape.template.options,
+      };
+    if (action.name === "workbench_list") return list(projectId);
+    if (action.name === "workbench_get") {
+      const row = await get(projectId, action.input.workbench_id);
+      return row ? decode(row) : reply.code(404).send();
+    }
+    const input = action.input;
+    const id = "workbench_id" in input ? input.workbench_id : input.request_id;
+    const expected = "expected_revision" in input ? input.expected_revision : 0;
+    return save(
+      reply,
+      cwd,
+      projectId,
+      id,
+      input.request_id,
+      expected,
+      action,
+      (row) => compileWorkbench(input, row ? decode(row) : undefined),
+      grant.sessionId,
+    );
+  });
+  function save(
+    reply: FastifyReply,
+    cwd: string,
+    projectId: string,
+    id: string,
+    request_id: string,
+    expected_revision: number,
+    intent: unknown,
+    compile: (row: Row | null) => unknown,
+    sessionId?: string,
+  ) {
+    const digest = createHash("sha256").update(JSON.stringify(intent)).digest("hex");
+    return db.serialized("workbench:" + projectId, async () => {
+      const replay = await db.get<{ digest: string; revision: number }>(
+        "SELECT digest,revision FROM workbench_requests WHERE project_id=? AND request_id=?",
+        [projectId, request_id],
+      );
+      if (replay)
+        return replay.digest === digest
+          ? { id, revision: replay.revision }
+          : reply.code(409).send();
+      const previous = await get(projectId, id);
+      if ((previous?.revision ?? 0) !== expected_revision) return reply.code(409).send();
+      const parsed = workbenchSchema.safeParse(compile(previous));
+      if (!parsed.success) return reply.code(400).send();
+      const spec = parsed.data;
+      try {
+        for (const p of spec.panels) {
+          await pin(cwd, p.source, previous);
+          if (p.mapping) {
+            await pin(cwd, p.mapping, previous);
+            if (p.mapping.binding === "artifact") {
+              const file = await resolveArtifactContent(cwd, p.mapping.path, p.mapping.sha256!);
+              try {
+                if (file.size > 32 * 1024 * 1024) throw new Error("Mapping exceeds size limit");
+                const mapping = residueMapSchema.parse(
+                  JSON.parse(await file.handle.readFile("utf8")),
+                );
+                if (mapping.sourceSha256 !== p.source.sha256) throw new Error("Stale mapping");
+              } finally {
+                await file.handle.close();
+              }
+            }
+          }
+        }
+      } catch {
+        return reply.code(422).send({ error: "Unavailable workbench input" });
+      }
+      const json = JSON.stringify(spec);
+      if (Buffer.byteLength(json) > 262144) return reply.code(413).send();
+      const revision = expected_revision + 1;
+      // changes() refers to the immediately preceding statement in this single worker transaction.
+      const [result] = await db.batch([
+        previous
+          ? {
+              sql: "UPDATE scientific_workbenches SET revision=?,spec_json=?,updated_at=? WHERE project_id=? AND id=? AND revision=?",
+              params: [revision, json, Date.now(), projectId, id, expected_revision],
+            }
+          : {
+              sql: "INSERT INTO scientific_workbenches VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+              params: [projectId, id, revision, json, Date.now()],
+            },
+        {
+          sql: "INSERT INTO workbench_requests SELECT ?,?,?,? WHERE changes()=1",
+          params: [projectId, request_id, digest, revision],
+        },
+      ]);
+      if (!result?.changes) return reply.code(409).send();
+      if (sessionId && agent)
+        await agent.events.publish(cwd, sessionId, {
+          type: "workbench.synced",
+          sessionId,
+          workbenchId: id,
+          revision,
+          actor: "agent",
+        });
+      return { id, revision };
+    });
+  }
+}

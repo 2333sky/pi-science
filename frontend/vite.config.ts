@@ -61,6 +61,7 @@ export default defineConfig({
         manualChunks(id) {
           // Shared wire-schema validation is only needed by lazy data surfaces
           // (Runs/provenance). Keep Zod out of the initial conversation bundle.
+          if (id.includes("node_modules/seqloom")) return "vendor-seqloom";
           if (id.includes("node_modules/zod")) return "vendor-contracts";
           if (id.includes("node_modules/echarts") || id.includes("node_modules/zrender")) return "vendor-echarts";
           if (id.includes("node_modules/openchemlib")) return "vendor-openchemlib";

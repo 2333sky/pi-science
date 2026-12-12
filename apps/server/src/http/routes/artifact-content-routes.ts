@@ -1,3 +1,4 @@
+import { serveBytes } from "./byte-range.js";
 import { isUtf8 } from "node:buffer";
 import type { FileHandle } from "node:fs/promises";
 import { extname } from "node:path";
@@ -39,7 +40,8 @@ function parseMaxBytes(request: { query: unknown }): number | null {
   if (!value) return null;
   if (!/^\d+$/.test(value)) throw new Error("maxBytes must be a positive integer");
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > MAX_INLINE_BYTES) throw new Error("maxBytes must be a positive integer no larger than 50 MiB");
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > MAX_INLINE_BYTES)
+    throw new Error("maxBytes must be a positive integer no larger than 50 MiB");
   return parsed;
 }
 
@@ -58,44 +60,61 @@ async function readFileChunk(handle: FileHandle, maxBytes: number): Promise<Buff
 }
 
 export function registerArtifactContentRoutes(app: FastifyInstance): void {
-  app.get<{ Params: { sha256: string } }>("/api/artifacts/content/:sha256/serve", async (request, reply) => {
-    try {
-      const cwd = await workspace(request);
-      const requestedPath = queryValue(request, "path", "");
-      if (!requestedPath) return reply.code(400).send({ error: "path is required" });
-      const resolved = await resolveArtifactContent(cwd, requestedPath, request.params.sha256);
-      const type = contentTypes[extname(resolved.path).toLowerCase()] ?? "application/octet-stream";
-      return reply.type(type).send(resolved.handle.createReadStream({ autoClose: true }));
-    } catch (error) {
-      return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
-    }
-  });
-
-  app.get<{ Params: { sha256: string } }>("/api/artifacts/content/:sha256", async (request, reply) => {
-    try {
-      const cwd = await workspace(request);
-      const requestedPath = queryValue(request, "path", "");
-      if (!requestedPath) return reply.code(400).send({ error: "path is required" });
-      const maxBytes = parseMaxBytes(request);
-      const resolved = await resolveArtifactContent(cwd, requestedPath, request.params.sha256);
+  app.get<{ Params: { sha256: string } }>(
+    "/api/artifacts/content/:sha256/serve",
+    async (request, reply) => {
       try {
-        if (maxBytes === null && resolved.size > MAX_INLINE_BYTES) return reply.code(400).send({ error: `Artifact content is too large to read (${resolved.size} bytes).` });
-        const data = maxBytes === null ? await resolved.handle.readFile() : await readFileChunk(resolved.handle, maxBytes);
-        const forceBase64 = queryValue(request, "format", "text") === "base64";
-        const encoding = !forceBase64 && isUtf8(data) ? "utf8" : "base64";
-        return {
-          path: resolved.path,
-          mime: contentTypes[extname(resolved.path).toLowerCase()] ?? "application/octet-stream",
-          encoding,
-          data: encoding === "utf8" ? data.toString("utf8") : data.toString("base64"),
-          size: data.byteLength,
-          ...(data.byteLength < resolved.size ? { truncated: true } : {}),
-        };
-      } finally {
-        await resolved.handle.close();
+        const cwd = await workspace(request);
+        const requestedPath = queryValue(request, "path", "");
+        if (!requestedPath) return reply.code(400).send({ error: "path is required" });
+        const resolved = await resolveArtifactContent(cwd, requestedPath, request.params.sha256);
+        const type =
+          contentTypes[extname(resolved.path).toLowerCase()] ?? "application/octet-stream";
+        return await serveBytes(resolved.handle, reply, type, request.params.sha256);
+      } catch (error) {
+        return reply
+          .code(404)
+          .send({ error: error instanceof Error ? error.message : String(error) });
       }
-    } catch (error) {
-      return reply.code(404).send({ error: error instanceof Error ? error.message : String(error) });
-    }
-  });
+    },
+  );
+
+  app.get<{ Params: { sha256: string } }>(
+    "/api/artifacts/content/:sha256",
+    async (request, reply) => {
+      try {
+        const cwd = await workspace(request);
+        const requestedPath = queryValue(request, "path", "");
+        if (!requestedPath) return reply.code(400).send({ error: "path is required" });
+        const maxBytes = parseMaxBytes(request);
+        const resolved = await resolveArtifactContent(cwd, requestedPath, request.params.sha256);
+        try {
+          if (maxBytes === null && resolved.size > MAX_INLINE_BYTES)
+            return reply
+              .code(400)
+              .send({ error: `Artifact content is too large to read (${resolved.size} bytes).` });
+          const data =
+            maxBytes === null
+              ? await resolved.handle.readFile()
+              : await readFileChunk(resolved.handle, maxBytes);
+          const forceBase64 = queryValue(request, "format", "text") === "base64";
+          const encoding = !forceBase64 && isUtf8(data) ? "utf8" : "base64";
+          return {
+            path: resolved.path,
+            mime: contentTypes[extname(resolved.path).toLowerCase()] ?? "application/octet-stream",
+            encoding,
+            data: encoding === "utf8" ? data.toString("utf8") : data.toString("base64"),
+            size: data.byteLength,
+            ...(data.byteLength < resolved.size ? { truncated: true } : {}),
+          };
+        } finally {
+          await resolved.handle.close();
+        }
+      } catch (error) {
+        return reply
+          .code(404)
+          .send({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
 }

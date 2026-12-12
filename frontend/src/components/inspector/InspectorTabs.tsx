@@ -24,6 +24,7 @@ function tabTitle(data: Inspector, sessionKernelTitle: string): string {
     case "pdf": return data.filename || data.path?.split(/[\\/]/).pop() || "PDF";
     case "artifact": return data.filename || data.title;
     case "notebook": return data.notebookId;
+    case "workbench": return data.title;
     case "notebook-panel": return sessionKernelTitle;
   }
 }
@@ -58,6 +59,17 @@ export function InspectorTabs({
   const [mountedTabIds, setMountedTabIds] = useState<Set<string>>(
     () => (activeTabId ? new Set([activeTabId]) : new Set()),
   );
+  useEffect(()=>{
+    if(!visible||tabs.find(tab=>tab.id===activeTabId)?.data.variant!=="workbench")return;
+    function toggle(event:KeyboardEvent){
+      if((event.metaKey||event.ctrlKey)&&event.shiftKey&&event.key.toLowerCase()==="w"){
+        event.preventDefault();
+        setExpandedTabId(id=>id?null:activeTabId)
+      }
+    }
+    window.addEventListener("keydown",toggle);
+    return ()=>window.removeEventListener("keydown",toggle)
+  },[visible,tabs,activeTabId]);
   const expandedPanelRef = useRef<HTMLDivElement | null>(null);
   const tabScrollRef = useRef<HTMLDivElement | null>(null);
   // Focus origin of the expanded dialog, restored when it closes.

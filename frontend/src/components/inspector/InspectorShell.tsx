@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { lazy,Suspense,useRef } from "react";
 import type { Inspector } from "../../types/thread";
 import { FilePreviewInspector } from "./FilePreviewInspector";
 import { ArtifactInspector } from "./ArtifactInspector";
@@ -6,6 +6,8 @@ import { PdfInspector } from "./PdfInspector";
 import { NotebookPanel } from "./NotebookPanel";
 import { NotebookEditor } from "../notebook/NotebookEditor";
 import { useRuntimeStore } from "../../lib/agent-runtime";
+
+const Workbench=lazy(()=>import("./science/Workbench"));
 
 /** Right pane. Renders the correct inspector variant. */
 export function InspectorShell({
@@ -35,6 +37,7 @@ export function InspectorShell({
 
   return (
     <div className="h-full bg-surface" data-variant={inspector.variant}>
+      {inspector.variant==="workbench"&&<Suspense fallback={null}><Workbench data={inspector} controls={controls}/></Suspense>}
       {inspector.variant === "file" && (
         <FilePreviewInspector
           data={inspector}
@@ -73,7 +76,7 @@ export function InspectorShell({
           controls={controls}
         />
       )}
-      {!["file", "artifact", "pdf", "notebook", "notebook-file", "notebook-panel"].includes(inspector.variant) && (
+      {!["workbench","file", "artifact", "pdf", "notebook", "notebook-file", "notebook-panel"].includes(inspector.variant) && (
         <div className="flex items-center justify-center h-full text-muted text-sm">
           Unknown inspector type: {inspector.variant}
         </div>

@@ -1,3 +1,7 @@
+import {linkStructure} from "./science/structure";
+import {useContext} from "react";
+import {LeaseContext} from "./science/WebGLSlot";
+import type {ViewerProps} from "./science/ViewerHost";
 import { ViewerStatusBar } from "./PreviewFrame";
 import { useEffect, useRef, useState } from "react";
 import { Atom } from "lucide-react";
@@ -34,7 +38,8 @@ function markCanvas(canvas: Element, label: string, busy: boolean): void {
  * representations, coloring, selections, measurements, screenshots, settings
  * and the sequence panel without sending the loaded file to a remote service.
  */
-export function MoleculeView({ filename, text }: { filename: string; text: string }) {
+export function MoleculeView({ filename, text,hub,id,mappingUrl }: ViewerProps&{text:string}) {
+  const lease=useContext(LeaseContext);
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<MolstarViewerHandle | null>(null);
@@ -89,6 +94,15 @@ export function MoleculeView({ filename, text }: { filename: string; text: strin
         if (canvas) markCanvas(canvas, t("molecule.viewerLabel"), true);
         const next = await handle.load(filename, text);
         if (disposed || timedOut || generation !== generationRef.current) return;
+        if(lease){
+          if(lease.preset&&lease.preset!=="auto"){
+            await handle.applyStylePreset(lease.preset);
+            if(disposed||timedOut||generation!==generationRef.current)return;
+            setStylePreset(lease.preset)
+          }
+          lease.handle=handle;
+          if(lease.camera)handle.viewer.plugin.canvas3d?.camera.setState(lease.camera,0)
+        }
         setSummary(next);
       } catch (cause) {
         console.error("Failed to load molecular structure", cause);
@@ -105,9 +119,18 @@ export function MoleculeView({ filename, text }: { filename: string; text: strin
       generationRef.current += 1;
       const handle = viewerRef.current;
       viewerRef.current = null;
+      if(lease)lease.handle=undefined;
       handle?.dispose();
     };
-  }, [filename, text, format, t, retry]);
+  }, [filename, text, format, t, retry, lease]);
+
+  useEffect(()=>{
+    const handle=viewerRef.current;
+    if(!handle||!summary||!hub||!id||!mappingUrl)return;
+    const controller=new AbortController();
+    void linkStructure(handle,hub,id,mappingUrl,text,controller.signal).catch(()=>{if(!controller.signal.aborted)hub.report(id,"stale")});
+    return ()=>controller.abort()
+  },[summary,hub,id,mappingUrl,text]);
 
   // The canvas is created asynchronously by Mol*; re-label it whenever the
   // viewer is rebuilt or the render state changes.
@@ -147,6 +170,7 @@ export function MoleculeView({ filename, text }: { filename: string; text: strin
     setError(null);
     try {
       await handle.applyStylePreset(preset);
+      if(lease)lease.preset=preset;
       setStylePreset(preset);
     } catch {
       setError(t("molecule.viewerFailed"));

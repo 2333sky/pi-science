@@ -142,6 +142,13 @@ export const sessionEventSchema = z
     interactionRequestedEventSchema,
     sessionErrorEventSchema,
     sessionStatsEventSchema,
+    z.object({
+      type: z.literal("workbench.synced"),
+      sessionId: z.string(),
+      workbenchId: z.uuid(),
+      revision: z.int().positive(),
+      actor: z.literal("agent"),
+    }),
     approvalModeChangedEventSchema,
   ])
   .and(z.looseObject({}));
