@@ -33,7 +33,11 @@ function decode(row: Row) {
   };
 }
 function sources(row: Row) {
-  return decode(row).spec.panels.flatMap((p) => (p.mapping ? [p.source, p.mapping] : [p.source]));
+  return decode(row).spec.panels.flatMap((p) => [
+    p.source,
+    ...(p.mapping ? [p.mapping] : []),
+    ...(p.density ? [p.density] : []),
+  ]);
 }
 async function pin(cwd: string, source: Panel["source"], previous: Row | null): Promise<void> {
   if (source.binding === "snapshot") {
@@ -203,6 +207,7 @@ export function registerWorkbenchRoutes(
       try {
         for (const p of spec.panels) {
           await pin(cwd, p.source, previous);
+          if (p.density) await pin(cwd, p.density, previous);
           if (p.mapping) {
             await pin(cwd, p.mapping, previous);
             if (p.mapping.binding === "artifact") {

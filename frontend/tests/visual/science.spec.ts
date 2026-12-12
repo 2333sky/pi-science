@@ -16,6 +16,17 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
         : line,
     )
     .join("\n");
+  // Synthetic 8³ CCP4 volume with a high-density interior and a zero border.
+  const volume = Buffer.alloc(1024 + 8 ** 3 * 4);
+  [8, 8, 8, 2, 0, 0, 0, 8, 8, 8].forEach((v, i) => volume.writeInt32LE(v, i * 4));
+  [20, 20, 20, 90, 90, 90].forEach((v, i) => volume.writeFloatLE(v, 40 + i * 4));
+  [1, 2, 3].forEach((v, i) => volume.writeInt32LE(v, 64 + i * 4));
+  volume.writeFloatLE(1, 80);
+  volume.writeInt32LE(1, 88);
+  volume.write("MAP DA", 208);
+  for (let x = 3; x <= 4; x++)
+    for (let y = 3; y <= 4; y++)
+      for (let z = 3; z <= 4; z++) volume.writeFloatLE(1, 1024 + 4 * (x + 8 * y + 64 * z));
   const files: Record<string, string> = {
     "demo.a3m": ">ref\nKk-V\n>other\nKA-\n",
     "positions.csv": "pos,label\n1,first\n2,insertion\n3,missing\n",
@@ -42,6 +53,8 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
         ],
       });
     }
+    if (url.pathname === "/api/files/serve/demo.mrc")
+      return route.fulfill({ body: volume, contentType: "application/octet-stream" });
     const data = files[url.pathname.replace("/api/files/serve/", "")];
     if (data) return route.fulfill({ body: data, headers: { ETag: hash(data) } });
     await route.continue();
@@ -66,6 +79,13 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
     await input.fill(file);
     await input.press("Enter");
   }
+  const density = board.getByPlaceholder(/density map path/);
+  await density.fill("demo.mrc");
+  const volumeRead = page.waitForRequest(
+    (req) => req.url().includes("demo.mrc") && !req.headers().range,
+  );
+  await density.press("Enter");
+  await volumeRead;
   const map = board.getByPlaceholder(/mapping JSON/);
   await map.fill("mapping.json");
   await map.press("Enter");
@@ -91,38 +111,52 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
   await board.locator('[data-seqid="0"]').first().click();
   await expect(first).toHaveAttribute("aria-pressed", "true", { timeout: 4000 });
   // Measure the event-to-next-frame path only after the three adapters are ready.
-  const timings = await board.evaluate(async root => {
-    const row = (text:string) => Array.from(root.querySelectorAll("button")).find(button=>button.textContent?.includes(text))!;
-    const first = row("first"), insertion = row("insertion");
-    const samples:number[]=[];
-    const frame = () => new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
-    for(let i=0;i<20;i++){
+  const timings = await board.evaluate(async (root) => {
+    const row = (text: string) =>
+      Array.from(root.querySelectorAll("button")).find((button) =>
+        button.textContent?.includes(text),
+      )!;
+    const first = row("first"),
+      insertion = row("insertion");
+    const samples: number[] = [];
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    for (let i = 0; i < 20; i++) {
       insertion.click();
       await frame();
-      const start=performance.now();
+      const start = performance.now();
       first.click();
       await frame();
-      if(Array.from(root.querySelectorAll('[role="status"]')).filter(el=>el.textContent==="Linked").length!==3)throw Error("Selection did not reach all panels");
-      samples.push(performance.now()-start);
+      if (
+        Array.from(root.querySelectorAll('[role="status"]')).filter(
+          (el) => el.textContent === "Linked",
+        ).length !== 3
+      )
+        throw Error("Selection did not reach all panels");
+      samples.push(performance.now() - start);
     }
-    return samples.sort((a,b)=>a-b);
+    return samples.sort((a, b) => a - b);
   });
-  console.log("Table to MSA and structure, next frame P95 (ms)",timings[18]);
+  console.log("Table to MSA and structure, next frame P95 (ms)", timings[18]);
   await page.keyboard.press("Escape");
   expect(await canvas!.evaluate((e) => e.isConnected)).toBe(true);
   // Open five more structures. The original remains in the flat pool, and
   // activating a suspended view must yield another lease.
-  for(let i=0;i<5;i++){
+  for (let i = 0; i < 5; i++) {
     await input.fill("sample.pdb");
     await input.press("Enter");
-    await expect(board.locator("section").last().getByText(/\d+ atoms/)).toBeVisible();
+    await expect(
+      board
+        .locator("section")
+        .last()
+        .getByText(/\d+ atoms/),
+    ).toBeVisible();
   }
   await expect(board.locator(".msp-plugin")).toHaveCount(3);
-  const paused=board.locator("section").filter({hasText:"Resume interaction"});
+  const paused = board.locator("section").filter({ hasText: "Resume interaction" });
   await expect(paused).toHaveCount(3);
-  await board.getByRole("button",{name:"sample.pdb",exact:true}).first().click();
-  const restore=board.getByRole("button",{name:"Resume interaction"}).first();
-  await restore.click({timeout:4000});
-  await expect(board.getByText(/\d+ atoms/).filter({visible:true})).toBeVisible();
+  await board.getByRole("button", { name: "sample.pdb", exact: true }).first().click();
+  const restore = board.getByRole("button", { name: "Resume interaction" }).first();
+  await restore.click({ timeout: 4000 });
+  await expect(board.getByText(/\d+ atoms/).filter({ visible: true })).toBeVisible();
   await expect(board.locator(".msp-plugin")).toHaveCount(3);
 });

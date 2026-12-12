@@ -5,6 +5,7 @@
   "science.truncated": "Only preview rows are linked",
   "science.single": "Single",
   "science.maximize": "Toggle full panel",
+  "science.density": "CCP4 / MRC density map path (optional)",
   "science.title": "Workbench",
   "science.add": "Add to workbench",
   "science.open": "Workbenches",

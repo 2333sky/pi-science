@@ -25,6 +25,7 @@ export const panelSchema = z
     viewerId: z.string(),
     settingsVersion: z.literal(1),
     column: z.string().min(1).max(128).optional(),
+    density: source.optional(),
     mapping: source.optional(),
   })
   .refine((p) => {
@@ -35,6 +36,7 @@ export const panelSchema = z
       !!kind &&
       p.viewerId === "science." + kind &&
       (!p.column || kind === "table") &&
+      (!p.density || (kind === "molecule" && /\.(ccp4|map|mrc)$/i.test(p.density.path))) &&
       (!p.mapping || kind === "molecule")
     );
   });

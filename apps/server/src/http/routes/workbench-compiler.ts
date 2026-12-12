@@ -4,7 +4,13 @@ import { scienceKind } from "@pi-science/contracts/viewers";
 import { workbenchSchema, type SavedBoard, type Panel } from "@pi-science/contracts/workbench";
 
 const panel = z.strictObject({
-  files: z.tuple([z.strictObject({ path: z.string() })]),
+  files: z.union([
+    z.tuple([z.strictObject({ path: z.string() })]),
+    z.tuple([
+      z.strictObject({ path: z.string() }),
+      z.strictObject({ path: z.string(), role: z.literal("density") }),
+    ]),
+  ]),
   viewer_id: z.string().optional(),
   column: z.string().optional(),
   mapping: z.strictObject({ path: z.string(), sha256: z.string() }).optional(),
@@ -52,6 +58,7 @@ function compile(p: z.infer<typeof panel>): Panel {
     settingsVersion: 1,
     source: { path, binding: "live" },
     viewerId: p.viewer_id ?? "science." + scienceKind(path),
+    density: p.files[1] ? { path: p.files[1].path, binding: "live" } : undefined,
     column: p.column,
     mapping: p.mapping ? { ...p.mapping, binding: "artifact" } : undefined,
   };

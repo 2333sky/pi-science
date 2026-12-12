@@ -5,6 +5,7 @@
   "science.truncated": "仅联动预览范围内的行",
   "science.single": "单面板",
   "science.maximize": "切换面板最大化",
+  "science.density": "CCP4 / MRC 密度图路径（可选）",
   "science.title": "工作台",
   "science.add": "添加到工作台",
   "science.open": "项目工作台",

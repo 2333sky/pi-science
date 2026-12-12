@@ -38,15 +38,18 @@ function PanelView({
 }) {
   const { t } = useTranslation();
   const url = sourceUrl(cwd, board, panel.source);
+  const densityUrl = panel.density && sourceUrl(cwd, board, panel.density);
   const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping);
   const [stale, setStale] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     setStale(false);
     const abort = new AbortController();
-    const urls = [!panel.source.sha256 && url, !panel.mapping?.sha256 && mappingUrl].filter(
-      (v): v is string => !!v,
-    );
+    const urls = [
+      !panel.density?.sha256 && densityUrl,
+      !panel.source.sha256 && url,
+      !panel.mapping?.sha256 && mappingUrl,
+    ].filter((v): v is string => !!v);
     if (!urls.length) return;
     let baseline: string[] | undefined;
     async function check() {
@@ -67,7 +70,15 @@ function PanelView({
       clearInterval(timer);
       window.removeEventListener("focus", check);
     };
-  }, [url, mappingUrl, reload, panel.source.sha256, panel.mapping?.sha256]);
+  }, [
+    url,
+    mappingUrl,
+    densityUrl,
+    panel.density?.sha256,
+    reload,
+    panel.source.sha256,
+    panel.mapping?.sha256,
+  ]);
   if (stale)
     return (
       <button onClick={() => setReload((n) => n + 1)}>
@@ -80,6 +91,7 @@ function PanelView({
       kind={panel.viewerId.slice(8) as ScienceKind}
       filename={panel.source.path.split("/").pop()!}
       url={url}
+      densityUrl={densityUrl}
       mappingUrl={mappingUrl}
       column={panel.column}
       hub={hub}
@@ -358,6 +370,10 @@ export default function ScientificWorkbench({
                       p.source.binding === "snapshot"
                         ? { path: p.source.path, binding: "live" }
                         : p.source,
+                    density:
+                      p.density?.binding === "snapshot"
+                        ? { path: p.density.path, binding: "live" }
+                        : p.density,
                     mapping:
                       p.mapping?.binding === "snapshot"
                         ? { path: p.mapping.path, binding: "live" }
@@ -405,8 +421,20 @@ export default function ScientificWorkbench({
         {panels.map((p, index) => {
           const main = visible === 3 && !tabs && index === start;
           const hidden = tabs ? selected !== p.id : index < start || index >= start + 4;
-          const update = (patch: Partial<Panel>) =>
-            edit({ panels: panels.map((item) => (item === p ? { ...item, ...patch } : item)) });
+          const update = (patch: Partial<Panel>, field: HTMLInputElement) => {
+            const result = panelSchema.safeParse({ ...p, ...patch });
+            if (!result.success) {
+              field.value = field.defaultValue;
+              setError(t("science.invalid"));
+              return;
+            }
+            setStatuses((prev) => {
+              const next = { ...prev };
+              delete next[p.id];
+              return next;
+            });
+            edit({ panels: panels.map((item) => (item === p ? result.data : item)) });
+          };
           return (
             <section
               key={p.id}
@@ -431,7 +459,11 @@ export default function ScientificWorkbench({
                   {p.source.path}
                 </span>
                 <span>
-                  {p.source.sha256 ? t("science.locked") : t(`science.${p.source.binding}`)}
+                  {[p.source, p.mapping, p.density].some((s) => s?.binding === "live-unpinned")
+                    ? t("science.live-unpinned")
+                    : [p.source, p.mapping, p.density].every((s) => !s || s.sha256)
+                      ? t("science.locked")
+                      : t("science.live")}
                 </span>
                 <span role="status">{statuses[p.id] ? t(`science.${statuses[p.id]}`) : null}</span>
                 {panels.length > 1 && (
@@ -466,11 +498,34 @@ export default function ScientificWorkbench({
                   ×
                 </button>
               </fieldset>
+              {p.viewerId === "science.molecule" && (
+                <input
+                  disabled={busy}
+                  className={input}
+                  key={"density" + p.density?.path}
+                  defaultValue={p.density?.path}
+                  placeholder={t("science.density")}
+                  aria-label={t("science.density")}
+                  onChange={() => setDirty(true)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    const path = e.target.value.trim();
+                    if (path === (p.density?.path ?? "")) return;
+                    update(
+                      { density: path ? { path, binding: "live" } : undefined },
+                      e.currentTarget,
+                    );
+                  }}
+                />
+              )}
               {(p.viewerId === "science.table" || p.viewerId === "science.molecule") && (
                 <input
                   disabled={busy}
                   className={input}
                   key={p.mapping?.path ?? p.column ?? ""}
+                  onChange={() => setDirty(true)}
                   defaultValue={p.mapping?.path ?? p.column}
                   placeholder={t(p.viewerId === "science.table" ? "science.column" : "science.map")}
                   aria-label={t(p.viewerId === "science.table" ? "science.column" : "science.map")}
@@ -484,6 +539,7 @@ export default function ScientificWorkbench({
                       p.viewerId === "science.table"
                         ? { column: value || undefined }
                         : { mapping: value ? { path: value, binding: "live" } : undefined },
+                      e.currentTarget,
                     );
                   }}
                 />

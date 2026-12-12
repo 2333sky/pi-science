@@ -13,6 +13,7 @@ export interface ViewerProps {
   hub?: CoordinateHub;
   id?: string;
   column?: string;
+  densityUrl?: string;
   mappingUrl?: string;
 }
 type Loaded = ViewerProps & { text: string; bytes: ArrayBuffer };

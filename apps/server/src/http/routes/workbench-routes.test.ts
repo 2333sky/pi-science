@@ -86,6 +86,29 @@ it("pins project bytes across restart, serializes retries and guards revisions a
         await agent({ name: "workbench_get", input: { workbench_id: create.input.request_id } })
       ).json().spec.title,
     ).toBe("Renamed");
+    await writeFile(join(cwd, "model.pdb"), "structure");
+    await writeFile(join(cwd, "map.mrc"), "density");
+    const pairId = randomUUID();
+    const pair = {
+      name: "workbench_create",
+      input: {
+        request_id: pairId,
+        title: "Density",
+        panels: [{ files: [{ path: "model.pdb" }, { path: "map.mrc", role: "density" }] }],
+      },
+    };
+    expect((await agent(pair)).statusCode).toBe(200);
+    const paired = (await app.inject(base + "/" + pairId + query)).json().spec.panels[0];
+    expect(paired.source.binding).toBe("snapshot");
+    expect(paired.density.binding).toBe("snapshot");
+    await writeFile(join(cwd, "map.mrc"), "new density");
+    expect(
+      (
+        await app.inject(
+          base + "/" + pairId + "/content/" + paired.density.sha256 + query + "&path=map.mrc",
+        )
+      ).body,
+    ).toBe("density");
     const save = (body: typeof payload) =>
       app.inject({ method: "POST", url: base + query, payload: body });
     const [a, b] = await Promise.all([save(payload), save(payload)]);
