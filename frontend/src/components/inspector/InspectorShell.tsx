@@ -20,6 +20,7 @@ export function InspectorShell({
   sessionId,
   compactHeader = false,
   focused = false,
+  visible = true,
 }: {
   inspector: Inspector;
   tabId?: string;
@@ -30,6 +31,7 @@ export function InspectorShell({
   sessionId?: string;
   compactHeader?: boolean;
   focused?: boolean;
+  visible?: boolean;
 }) {
   const runtimeCwd = useRuntimeStore((state) => state.cwd);
   const openingCwd = useRef(cwdOverride || runtimeCwd);
@@ -37,7 +39,7 @@ export function InspectorShell({
 
   return (
     <div className="h-full bg-surface" data-variant={inspector.variant}>
-      {inspector.variant==="workbench"&&<Suspense fallback={null}><Workbench tabId={tabId} data={inspector} controls={controls}/></Suspense>}
+      {inspector.variant==="workbench"&&<Suspense fallback={null}><Workbench visible={visible} tabId={tabId} data={inspector} controls={controls}/></Suspense>}
       {inspector.variant === "file" && (
         <FilePreviewInspector
           data={inspector}

@@ -9,7 +9,12 @@ import { apiRequest } from "@/lib/client/api";
 import { request } from "@/lib/client/http";
 vi.mock("@/lib/client/http", () => ({ request: vi.fn() }));
 vi.mock("@/lib/client/api", () => ({ apiRequest: vi.fn(async () => []), ApiError: Error }));
-vi.mock("../TableView", () => ({ TableView: () => null }));
+vi.mock("../TableView", () => ({ TableView: () => <div data-testid="table-view" /> }));
+vi.mock("./data", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./data")>();
+  return { ...actual, readBytes: vi.fn(actual.readBytes) };
+});
+import { readBytes } from "./data";
 afterEach(cleanup);
 it("registers unsaved workbench edits for tab close and close all", async () => {
   const data = {
@@ -106,4 +111,82 @@ it("rejects oversized supplied text without a request", () => {
   );
   expect(view.getByRole("alert")).toBeTruthy();
   expect(request).not.toHaveBeenCalled();
+});
+
+it("evicts large hidden tabs, keeps the draft and saves a corrected table binding", async () => {
+  const id = crypto.randomUUID(),
+    panelId = crypto.randomUUID(),
+    hash = "a".repeat(64);
+  const data = {
+    variant: "workbench" as const,
+    title: "test",
+    token: "load",
+    boardId: id,
+    cwd: "project",
+  };
+  const tabId = inspectorTabId(data),
+    state = useUiStore.getState;
+  state().openInspector(data);
+  const api = vi.mocked(apiRequest),
+    read = vi.mocked(readBytes);
+  let spec = {
+    title: "saved",
+    template: "auto",
+    panels: [
+      {
+        id: panelId,
+        source: { path: "scores.csv", binding: "snapshot", sha256: hash },
+        viewerId: "science.table",
+        settingsVersion: 1,
+        column: "pos",
+        anchorSha256: "b".repeat(64),
+        tableSha256: "c".repeat(64),
+      },
+    ],
+  };
+  let revision = 1;
+  api.mockImplementation(async (url, opts) => {
+    if (opts?.method === "POST") {
+      spec = JSON.parse(String(opts.body)).spec;
+      return { id, revision: ++revision };
+    }
+    return url.includes(id) ? { id, revision, spec } : [{ id, title: spec.title, revision }];
+  });
+  read.mockImplementation(async (url, _signal, _kind, observe) => {
+    observe?.(url, hash, null, (revision === 1 ? 9 : 5) * 1024 * 1024);
+    return new TextEncoder().encode("pos\n1").buffer;
+  });
+  try {
+    const board = (visible: boolean) => (
+      <ScientificWorkbench tabId={tabId} data={data} visible={visible} />
+    );
+    const view = render(board(true));
+    await view.findByTestId("table-view");
+    await waitFor(() => expect(state().inspectorEdits[tabId]?.dirty).toBe(true));
+    view.rerender(board(false));
+    await waitFor(() => expect(view.queryByTestId("table-view")).toBeNull());
+    expect(state().inspectorEdits[tabId]?.dirty).toBe(true);
+    view.rerender(board(true));
+    await view.findByTestId("table-view");
+    await act(async () => {
+      expect(await state().inspectorEdits[tabId]!.save()).toBe(true);
+    });
+    expect(spec.panels[0]).not.toHaveProperty("anchorSha256");
+    expect(spec.panels[0]).not.toHaveProperty("tableSha256");
+    expect(state().inspectorEdits[tabId]?.dirty).toBe(false);
+    expect(read).toHaveBeenCalledWith(
+      expect.stringContaining("revision=2"),
+      expect.anything(),
+      "text",
+      expect.anything(),
+    );
+    await view.findByTestId("table-view");
+    view.rerender(board(false));
+    expect(view.getByTestId("table-view")).toBeTruthy();
+  } finally {
+    cleanup();
+    state().closeInspectorTab(tabId);
+    api.mockReset();
+    read.mockReset();
+  }
 });

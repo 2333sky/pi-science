@@ -19,7 +19,7 @@ export function LinkedTable({
 }) {
   const { t } = useTranslation();
   const list = useRef<VirtuosoHandle>(null);
-  const [selected, select] = useState(-1);
+  const [selected, select] = useState<number | null>(null);
   const index = table.columns.indexOf(column);
   const positions = useMemo(
     () => table.rows.map((row) => (/^[1-9]\d*$/.test(row[index] ?? "") ? Number(row[index]) : 0)),
@@ -28,7 +28,7 @@ export function LinkedTable({
   const lookup = useMemo(() => {
     const map = new Map<number, number[]>();
     positions.forEach((key, i) => {
-      if (!key) return;
+      if (!key || !Number.isSafeInteger(key)) return;
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(i);
     });
@@ -36,7 +36,7 @@ export function LinkedTable({
   }, [positions]);
   const valid = index >= 0 && table.columns.lastIndexOf(column) === index;
   useEffect(() => {
-    select(-1);
+    select(null);
     if (!valid || !anchorSha256) {
       hub.report(id, "unverified");
       return () => hub.report(id, undefined);
@@ -44,7 +44,7 @@ export function LinkedTable({
     return hub.bind(
       id,
       (event) => {
-        select(-1);
+        select(null);
         if (event.intent === "clear") return;
         if (event.keys.length !== 1) return hub.report(id, "ambiguous");
         const pos = Number(event.keys[0]),
@@ -76,11 +76,11 @@ export function LinkedTable({
         data={table.rows}
         itemContent={(i, row) => (
           <button
-            aria-pressed={selected === positions[i]}
+            aria-pressed={selected === (positions[i] || -i - 1)}
             className="w-full border-b border-border py-2 text-left hover:bg-surface-2 aria-pressed:bg-blue-500/20"
             onClick={() => {
               const pos = positions[i]!;
-              select(pos || -1);
+              select(pos || -i - 1);
               if (anchorSha256) hub.select(id, pos);
             }}
           >

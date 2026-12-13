@@ -344,6 +344,7 @@ export function InspectorTabs({
                 <ErrorBoundary>
                   <InspectorShell
                     inspector={tab.data}
+                    visible={visible && active}
                     tabId={tab.id}
                     onClose={() => requestTabClose(tab.id)}
                     cwd={cwd}

@@ -30,7 +30,7 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
   const files: Record<string, string> = {
     "demo.a3m": ">ref\nKk-V\n>other\nKA-\n",
     "positions.csv":
-      "pos,label\n1,first\n2,insertion\n3,missing\n" +
+      "pos,label\n1,first\n2,insertion\n3,missing\nbad,invalid-row\n" +
       Array.from({ length: 18 }, (_, i) => "1,variant-" + i + "\n").join(""),
     "sample.pdb": pdb,
     "mapping.json": JSON.stringify({
@@ -133,6 +133,24 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
   await board.getByRole("button", { name: /insertion/ }).click();
   await board.locator('[data-seqid="0"]').first().click();
   await expect(first).toHaveAttribute("aria-pressed", "true", { timeout: 4000 });
+  await board.locator('[data-seqid="1"]').first().click();
+  await expect(first).toHaveAttribute("aria-pressed", "false");
+  await expect(board.getByText("Linked", { exact: true })).toHaveCount(0);
+  await expect(board.getByText("Unmapped", { exact: true })).toHaveCount(1);
+  await first.click();
+  const invalid = board.getByRole("button", { name: /invalid-row/ });
+  await invalid.click();
+  await expect(invalid).toHaveAttribute("aria-pressed", "true");
+  await expect(board.getByText("Linked", { exact: true })).toHaveCount(0);
+  await first.click();
+  // The second displayed column is a gap in the reference.
+  await board
+    .locator(".sl-ruler canvas")
+    .first()
+    .click({ position: { x: 22, y: 8 } });
+  await expect(first).toHaveAttribute("aria-pressed", "false");
+  await expect(board.getByText("Unmapped", { exact: true })).toHaveCount(1);
+  await expect(board.getByText("Linked", { exact: true })).toHaveCount(0);
   // Measure the event-to-next-frame path only after the three adapters are ready.
   const timings = await board.evaluate(async (root) => {
     const row = (text: string) =>

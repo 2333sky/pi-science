@@ -60,17 +60,18 @@ export async function linkStructure(
     const loci = current.loci;
     if (!StructureElement.Loci.is(loci)) return;
     const first = loci.elements[0];
-    if (!first || !Unit.isAtomic(first.unit)) return;
+    if (!first || !Unit.isAtomic(first.unit) || !OrderedSet.size(first.indices))
+      return hub.rejectSource(id, "unmapped");
     if (
       loci.elements.length !== 1 ||
       residueKey(first.unit, OrderedSet.start(first.indices)) !==
         residueKey(first.unit, OrderedSet.max(first.indices))
     )
-      return hub.report(id, "ambiguous");
+      return hub.rejectSource(id, "ambiguous");
     const k = residueKey(first.unit, OrderedSet.start(first.indices));
     const matches = locals.get(k);
-    if (!matches) return hub.report(id, "unmapped");
-    if (!unique(matches[0]!, k) || duplicates.has(k)) return hub.report(id, "ambiguous");
+    if (!matches) return hub.rejectSource(id, "unmapped");
+    if (!unique(matches[0]!, k) || duplicates.has(k)) return hub.rejectSource(id, "ambiguous");
     hub.select(id, matches[0]!);
   });
   const off = hub.bind(

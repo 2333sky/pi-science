@@ -25,7 +25,11 @@ it("routes one-based positions without echoes and refuses mismatched anchors", (
   expect(mol).toHaveBeenCalledTimes(1);
   expect(table).not.toHaveBeenCalled();
   hub.select("msa", 0);
-  expect(table).not.toHaveBeenCalled();
+  expect(table).toHaveBeenCalledExactlyOnceWith({
+    anchorSpace: "bio.seq.ref@1",
+    keys: [],
+    intent: "clear",
+  });
 });
 
 it("pauses a changed reference and clears status when a panel leaves", () => {
@@ -71,3 +75,47 @@ it("replays only a current selection and clears changed bindings without echo", 
   hub.bind("wrong", vi.fn(), "other");
   expect(other).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "clear" }));
 });
+
+it.each(["unmapped", "ambiguous"] as const)(
+  "drops replay after a local %s pick without clearing the source",
+  (failure) => {
+    const results = new Map(),
+      source = vi.fn(),
+      target = vi.fn();
+    const hub = new CoordinateHub((key, status) => results.set(key, status));
+    hub.bind("source", source, "hash");
+    const off = hub.bind("target", target, "hash");
+    hub.select("source", 42);
+    hub.rejectSource("source", failure);
+    expect(source).not.toHaveBeenCalled();
+    expect(target).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "clear" }));
+    expect(results.get("source")).toBe(failure);
+    expect(results.get("target")).toBeUndefined();
+    off();
+    const resumed = vi.fn();
+    hub.bind("target", resumed, "hash");
+    expect(resumed).not.toHaveBeenCalled();
+  },
+);
+it.each(["mapped", "unmapped", "ambiguous"] as const)(
+  "restores both outcomes when a %s target returns",
+  (outcome) => {
+    const results = new Map(),
+      hub = new CoordinateHub((key, status) => results.set(key, status));
+    const receive = vi.fn(() => hub.report("target", outcome));
+    hub.bind("source", vi.fn(), "hash");
+    const off = hub.bind("target", receive, "hash");
+    hub.select("source", 42);
+    off();
+    expect(results.get("source")).toBeUndefined();
+    hub.bind("target", receive, "hash");
+    expect(receive).toHaveBeenLastCalledWith(
+      expect.objectContaining({ intent: "select", keys: [42] }),
+    );
+    expect(results.get("source")).toBe("mapped");
+    expect(results.get("target")).toBe(outcome);
+    const other = vi.fn();
+    hub.bind("other", other, "hash");
+    expect(other).toHaveBeenCalledWith(expect.objectContaining({ keys: [42] }));
+  },
+);

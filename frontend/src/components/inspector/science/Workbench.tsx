@@ -33,22 +33,32 @@ function PanelView({
   cwd,
   board,
   revision,
-  onTableRead,
+  busy,
+  onTableMismatch,
   panel,
   hub,
 }: {
   cwd: string;
   board: string;
   revision: number;
-  onTableRead: (id: string, hash: string) => void;
+  busy: boolean;
+  onTableMismatch: (panel: Panel) => void;
   seen: Seen;
   hidden: boolean;
   panel: Panel;
   hub: CoordinateHub;
 }) {
   const { t } = useTranslation();
-  const [largeInput, setLargeInput] = useState(false);
-  const sizes = useRef(new Map<string, number>());
+  const url = sourceUrl(cwd, board, panel.source, revision);
+  const densityUrl = panel.density && sourceUrl(cwd, board, panel.density, revision);
+  const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping, revision);
+  const [sizes, setSizes] = useState<Record<string, number>>({});
+  // A new snapshot URL replaces the previous input. Never charge both versions.
+  const bytes = [url, densityUrl, mappingUrl].reduce(
+    (total, key) => total + (key ? (sizes[key] ?? 0) : 0),
+    0,
+  );
+  const largeInput = bytes > 8 * 1024 * 1024;
   const [visited, setVisited] = useState(!hidden);
   useEffect(() => {
     if (!hidden) {
@@ -63,35 +73,35 @@ function PanelView({
     const timer = setTimeout(() => setVisited(false), 30000);
     return () => clearTimeout(timer);
   }, [hidden, largeInput]);
-  const [content, setContent] = useState<string>();
+  const [content, setContent] = useState<{ url: string; hash: string }>();
   const observe = useCallback(
     (url: string, hash: string, etag: string | null, size: number) => {
-      sizes.current.set(url, size);
-      // Eight panel slots bound the hidden input cache to at most 64 MiB.
-      if ([...sizes.current.values()].reduce((sum, n) => sum + n, 0) > 8 * 1024 * 1024)
-        setLargeInput(true);
+      setSizes((prev) => (prev[url] === size ? prev : { ...prev, [url]: size }));
       seen.set(panel.id + url, { hash, etag });
       if (panel.viewerId === "science.table") {
-        setContent(hash);
-        onTableRead(panel.id, hash);
+        setContent({ url, hash });
       }
     },
-    [panel.id, panel.viewerId, onTableRead, seen],
+    [panel.id, panel.viewerId, seen],
   );
-  const url = sourceUrl(cwd, board, panel.source, revision);
-  const densityUrl = panel.density && sourceUrl(cwd, board, panel.density, revision);
-  const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping, revision);
+  const tableHash = content?.url === url ? content.hash : undefined;
+  useEffect(() => {
+    if (!busy && tableHash && panel.anchorSha256 && panel.tableSha256 !== tableHash)
+      onTableMismatch(panel);
+  }, [busy, tableHash, panel, onTableMismatch]);
   const [stale, setStale] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     setStale(false);
+  }, [url, densityUrl, mappingUrl, reload]);
+  useEffect(() => {
     const abort = new AbortController();
     const urls = [
       !panel.density?.sha256 && densityUrl,
       !panel.source.sha256 && url,
       !panel.mapping?.sha256 && mappingUrl,
     ].filter((v): v is string => !!v);
-    if (!visited || !urls.length) return;
+    if (hidden || !visited || !urls.length) return;
     let baseline: string[] | undefined;
     async function check() {
       try {
@@ -127,6 +137,7 @@ function PanelView({
     seen,
     panel.id,
     visited,
+    hidden,
     panel.source.sha256,
     panel.mapping?.sha256,
   ]);
@@ -149,7 +160,7 @@ function PanelView({
     <ViewerHost
       key={url + reload}
       observe={observe}
-      anchorSha256={content && panel.tableSha256 === content ? panel.anchorSha256 : undefined}
+      anchorSha256={tableHash && panel.tableSha256 === tableHash ? panel.anchorSha256 : undefined}
       kind={panel.viewerId.slice(8) as ScienceKind}
       filename={panel.source.path.split("/").pop()!}
       url={url}
@@ -164,15 +175,23 @@ function PanelView({
 
 export default function ScientificWorkbench({
   data,
+  visible: inspectorVisible = true,
   tabId,
   controls,
 }: {
   data: Entry;
+  visible?: boolean;
   tabId?: string;
   controls?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { cwd } = data;
+  const [pageHidden, setPageHidden] = useState(() => document.hidden);
+  useEffect(() => {
+    const update = () => setPageHidden(document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
   const [board, setBoard] = useState<SavedBoard>(() => ({
     id: crypto.randomUUID(),
     revision: 0,
@@ -185,25 +204,22 @@ export default function ScientificWorkbench({
   const [error, setError] = useState("");
   const [running, setBusy] = useState(false);
   const [seen] = useState<Seen>(() => new Map());
-  const onTableRead = useCallback((id: string, hash: string) => {
-    setBoard((current) => {
-      const table = current.spec.panels.find((p) => p.id === id);
-      if (!table?.anchorSha256 || table.tableSha256 === hash) return current;
-      return {
-        ...current,
-        spec: {
-          ...current.spec,
-          panels: current.spec.panels.map((p) =>
-            p === table ? { ...p, anchorSha256: undefined, tableSha256: undefined } : p,
-          ),
-        },
-      };
-    });
+  const [dirty, setDirty] = useState(false);
+  const onTableMismatch = useCallback((table: Panel) => {
+    setDirty(true);
+    setBoard((current) => ({
+      ...current,
+      spec: {
+        ...current.spec,
+        panels: current.spec.panels.map((p) =>
+          p === table ? { ...p, anchorSha256: undefined, tableSha256: undefined } : p,
+        ),
+      },
+    }));
   }, []);
   const [copyFrom, setCopyFrom] = useState<{ id: string; revision: number }>();
   const [refreshKey, setRefreshKey] = useState(0);
   const [changed, setChanged] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const { saving, save: saveDraft } = useInspectorEdit(
     tabId,
     dirty,
@@ -249,6 +265,7 @@ export default function ScientificWorkbench({
       .catch(() => setError(t("science.failed")));
   });
   useEffect(() => {
+    if (!inspectorVisible || pageHidden) return;
     loadList();
     const check = () => {
       if (!document.hidden) loadList();
@@ -259,7 +276,7 @@ export default function ScientificWorkbench({
       clearInterval(timer);
       window.removeEventListener("focus", check);
     };
-  }, [cwd]);
+  }, [cwd, inspectorVisible, pageHidden]);
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => setNarrow(entry!.contentRect.width < 760));
@@ -731,12 +748,13 @@ export default function ScientificWorkbench({
               <div className="min-h-0 flex-1 overflow-auto">
                 <PanelView
                   key={refreshKey}
-                  hidden={hidden}
+                  hidden={hidden || pageHidden || !inspectorVisible}
                   seen={seen}
                   cwd={cwd}
                   board={copyFrom?.id ?? id}
                   revision={copyFrom?.revision ?? revision}
-                  onTableRead={onTableRead}
+                  busy={busy}
+                  onTableMismatch={onTableMismatch}
                   panel={p}
                   hub={hub}
                 />

@@ -52,13 +52,34 @@ export function MsaView({ filename, url, text, hub, id, observe }: ViewerProps) 
       .then((model) => {
         if (!hub || !id || controller.signal.aborted) return;
         const anchorSha256 = model.getRowSequenceIdentity(0).sha256;
+        // SeqLoom synchronously reports both local picks and incoming mappings.
+        let receiving = false;
         binding = bindReference(
           panel.controller,
           { sourceSha256: model.source.sha256!, anchorSha256, rowId: model.rows[0]!.id },
           {
             emitAnchorSelection: (event) => hub.emit(id, event),
-            subscribeMappedSelection: (receive) => hub.bind(id, receive, anchorSha256),
-            reportMapping: (result) => hub.report(id, result.status),
+            subscribeMappedSelection: (receive) =>
+              hub.bind(
+                id,
+                (event) => {
+                  receiving = true;
+                  try {
+                    receive(event);
+                  } finally {
+                    receiving = false;
+                  }
+                },
+                anchorSha256,
+              ),
+            reportMapping: ({ status }) => {
+              if (status === "unmapped" || status === "ambiguous") {
+                if (!receiving) return hub.rejectSource(id, status);
+                // A failed target mapping leaves the previous SeqLoom column selected.
+                void panel.dispatch({ type: "selection.clear" });
+              }
+              hub.report(id, status);
+            },
           },
         );
       })
