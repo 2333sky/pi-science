@@ -1,10 +1,10 @@
 import { Color } from "molstar/lib/mol-util/color";
 import { linkStructure } from "./science/structure";
-import { useContext } from "react";
+import { checkDensity, readBytes, SizeLimit } from "./science/data";
 import { LeaseContext } from "./science/WebGLSlot";
 import type { ViewerProps } from "./science/ViewerHost";
 import { ViewerStatusBar } from "./PreviewFrame";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Atom } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { moleculeFormatFor } from "@/lib/viewers/molecule";
@@ -46,6 +46,7 @@ export function MoleculeView({
   id,
   mappingUrl,
   densityUrl,
+  observe,
 }: ViewerProps & { text: string }) {
   const lease = useContext(LeaseContext);
   const { t } = useTranslation();
@@ -64,11 +65,13 @@ export function MoleculeView({
     const container = containerRef.current;
     if (!container || !format) return;
     const generation = ++generationRef.current;
+    const abort = new AbortController();
     let disposed = false;
     let timedOut = false;
     const timeout = window.setTimeout(() => {
       if (disposed || generation !== generationRef.current) return;
       timedOut = true;
+      abort.abort();
       viewerRef.current?.dispose();
       viewerRef.current = null;
       setError(t("molecule.viewerFailed"));
@@ -104,10 +107,17 @@ export function MoleculeView({
         const next = await handle.load(filename, text);
         if (disposed || timedOut || generation !== generationRef.current) return;
         if (densityUrl) {
-          await handle.viewer.loadVolumeFromUrl(
-            { url: densityUrl, format: "ccp4", isBinary: true },
-            [{ type: "relative", value: 1.5, color: Color(0x3362b2) }],
-          );
+          const raw = await readBytes(densityUrl, abort.signal, "density", observe);
+          abort.signal.throwIfAborted();
+          checkDensity(raw);
+          const blob = URL.createObjectURL(new Blob([raw]));
+          try {
+            await handle.viewer.loadVolumeFromUrl({ url: blob, format: "ccp4", isBinary: true }, [
+              { type: "relative", value: 1.5, color: Color(0x3362b2) },
+            ]);
+          } finally {
+            URL.revokeObjectURL(blob);
+          }
           if (disposed || timedOut || generation !== generationRef.current) return;
         }
         if (lease) {
@@ -123,7 +133,7 @@ export function MoleculeView({
       } catch (cause) {
         console.error("Failed to load molecular structure", cause);
         if (!disposed && !timedOut && generation === generationRef.current)
-          setError(t("molecule.loadFailed"));
+          setError(t(cause instanceof SizeLimit ? "science.large" : "molecule.loadFailed"));
       } finally {
         window.clearTimeout(timeout);
         if (!disposed && !timedOut && generation === generationRef.current) setRendering(false);
@@ -133,23 +143,27 @@ export function MoleculeView({
     return () => {
       window.clearTimeout(timeout);
       disposed = true;
+      abort.abort();
       generationRef.current += 1;
       const handle = viewerRef.current;
       viewerRef.current = null;
       if (lease) lease.handle = undefined;
       handle?.dispose();
     };
-  }, [filename, text, format, t, retry, lease, densityUrl]);
+  }, [filename, text, format, t, retry, lease, densityUrl, observe]);
 
   useEffect(() => {
     const handle = viewerRef.current;
     if (!handle || !summary || !hub || !id || !mappingUrl) return;
     const controller = new AbortController();
-    void linkStructure(handle, hub, id, mappingUrl, text, controller.signal).catch(() => {
+    void linkStructure(handle, hub, id, mappingUrl, text, controller.signal, observe).catch(() => {
       if (!controller.signal.aborted) hub.report(id, "stale");
     });
-    return () => controller.abort();
-  }, [summary, hub, id, mappingUrl, text]);
+    return () => {
+      controller.abort();
+      hub.report(id, undefined);
+    };
+  }, [summary, hub, id, mappingUrl, text, observe]);
 
   // The canvas is created asynchronously by Mol*; re-label it whenever the
   // viewer is rebuilt or the render state changes.

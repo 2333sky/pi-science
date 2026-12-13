@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import type { MoleculeStylePreset, MolstarViewerHandle } from "@/lib/viewers/molstar";
 import type { Camera } from "molstar/lib/mol-canvas3d/camera";
 interface Lease {
+  visible: () => boolean;
   preset?: MoleculeStylePreset;
   handle?: MolstarViewerHandle;
   camera?: Camera.Snapshot;
@@ -18,6 +19,7 @@ export function WebGLSlot({ children }: { children: ReactNode }) {
   const [image, setImage] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const [lease] = useState<Lease>(() => ({
+    visible: () => !!root.current?.getClientRects().length,
     async suspend() {
       let frame = "";
       try {
@@ -37,21 +39,30 @@ export function WebGLSlot({ children }: { children: ReactNode }) {
   }));
   const activate = useCallback(() => {
     queue = queue.then(async () => {
-      if (!root.current || active.has(lease)) return;
+      if (!lease.visible() || active.has(lease)) return;
       if (active.size >= 3) {
-        const oldest = active.values().next().value!;
+        const oldest = [...active].find((slot) => !slot.visible()) ?? active.values().next().value!;
         await oldest.suspend();
         active.delete(oldest);
       }
-      if (root.current) {
+      if (lease.visible()) {
         active.add(lease);
         setState("active");
       }
     });
   }, [lease]);
   useEffect(() => {
-    activate();
+    let visible = false;
+    const check = () => {
+      const next = lease.visible();
+      if (next && !visible) activate();
+      visible = next;
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check);
+    observer?.observe(root.current!);
+    check();
     return () => {
+      observer?.disconnect();
       active.delete(lease);
     };
   }, [lease, activate]);

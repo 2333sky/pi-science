@@ -5,16 +5,20 @@ Open a scientific file and choose **Add to workbench** in the preview toolbar or
 ## Link a table, an alignment and a structure
 
 1. Add an alignment. SeqLoom uses the first row as the reference. Use the workbench explicitly for aligned FASTA files with a generic FASTA extension.
-2. Add a CSV or TSV file. Enter the name of the column containing positive, one-based reference positions. Press Enter. The table links only rows included in the preview. Duplicate positions are ambiguous.
+2. Add a CSV or TSV file. Enter the name of the column containing positive, one-based reference positions. Press Enter. The table links only rows included in the preview. Enter the reference sequence SHA-256 from the table’s provenance. Without it, the table stays unlinked. A selection highlights every preview row at the same position.
 3. Add a structure and supply an existing mapping JSON path. The map must use schema version 1, adapter ID `bio.pdb-to-ref@1` and anchor space `bio.seq.ref@1`. Each entry associates a reference position with the author chain, author sequence number and insertion code. The structure file SHA-256 and SeqLoom reference sequence SHA-256 are different identities. A mismatch pauses mapping.
 4. Click a residue, a table row or an alignment column. An insertion that has no visible alignment column is reported as unmapped. Changing the reference in SeqLoom invalidates the binding.
 5. Optionally add a local CCP4, MRC or MAP density file to a structure panel. Mol* displays the map at a relative isovalue of 1.5. The two inputs must already use the same coordinate frame.
 
-Use **Preview layout → Focus file** for more space. Esc returns to the split view. Drag a divider or focus it and use the arrow keys. Double-click resets the split. A board holds up to eight panels. At most four share the grid. Three 3D panels can be active at once. Select **Resume interaction** on a paused panel to release another slot.
+Use **Preview layout → Focus file** for more space. Esc returns to the split view. Drag a divider or focus it and use the arrow keys. Double-click resets the split. A board holds up to eight panels. Two-panel layouts paginate by two, main layouts by three, and the grid and automatic layout by four. Narrow views with more than two panels show tabs. Three 3D panels can be active at once. Visible panels take priority when changing pages. Use **Resume interaction** to choose among four visible 3D panels.
 
 ## Storage and limitations
 
-The server pins each workspace file up to and including 200 MiB in the project artifact content store. Private snapshots require a matching project, board, path and digest. Larger files stay live. Live inputs are checked for changes on focus and every 10 seconds. Selection and camera events stay in the browser. The SQLite tables hold the latest specification and request receipts. They do not record a revision history.
+Interactive saves compare the SHA-256 of each downloaded source, density and mapping with the file on disk. Open unvisited panels before saving. A changed input requires a reload. A revision conflict lets you copy the draft with the original board’s authorized snapshots. Deleting that board removes its snapshot permissions. The browser checks for newer revisions on focus and every 15 seconds while visible.
+
+Downloads run two at a time with a 60-second deadline. The limits are 128 MiB for alignments, 96 MiB for density, 16 MiB for mappings, 32 MiB for text and 64 MiB for other binary files. Density grids also have a 256³ voxel limit. These limits bound input size. Parsed data and GPU allocations require additional memory.
+
+The server pins each workspace file up to and including 200 MiB in the project artifact content store. Private snapshots require a matching project, board, path and digest. Larger files stay live. Live inputs are checked for changes on focus and every 10 seconds. Selection and camera events stay in the browser. The SQLite tables hold the latest specification and request receipts. Only snapshot permissions are retained by revision. Earlier layout configurations cannot be reopened.
 
 The current board supports one reference group. Explicit table column names and verified mapping files are required. The agent accepts a published mapping by path and SHA-256. In a two-file panel the second file has role `density`. Agent patches support rename, layout change, add, replace, remove and swap. Restricted child sessions receive no workbench tools.
 

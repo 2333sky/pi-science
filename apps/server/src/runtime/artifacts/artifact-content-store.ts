@@ -6,7 +6,6 @@ import {
   lstat,
   mkdir,
   open,
-  readdir,
   rm,
   writeFile,
   type FileHandle,
@@ -76,15 +75,45 @@ async function existingSnapshotValid(path: string, expectedSha256: string): Prom
   }
 }
 
-async function openRegularFile(
+// Cache only immutable snapshots. Verify and serve through the same descriptor.
+// Positional reads leave its cursor at zero for readFile and range consumers.
+const verified = new Map<string, string>();
+async function verifiedFile(
+  file: string,
   path: string,
-  displayPath: string,
+  sha256: string,
+  cache: boolean,
 ): Promise<ResolvedArtifactContent> {
-  const handle = await open(path, "r");
+  const lexical = await lstat(file, { bigint: true });
+  if (!lexical.isFile()) throw new Error("Expected a regular file");
+  const handle = await open(file, "r");
   try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Error("Artifact content snapshot must be a regular file");
-    return { handle, path: displayPath, size: info.size };
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || lexical.ino !== info.ino || lexical.dev !== info.dev)
+      throw new Error("File replaced");
+    const identity = (s: typeof info) =>
+      [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs, sha256].join(":");
+    const key = identity(info);
+    const reusable = cache && info.ino !== 0n && info.ctimeNs % 1000000n !== 0n;
+    if (!reusable || verified.get(file) !== key) {
+      const hash = createHash("sha256");
+      const chunk = Buffer.allocUnsafe(256 * 1024);
+      let offset = 0;
+      while (offset < Number(info.size)) {
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, offset);
+        if (!bytesRead) break;
+        hash.update(chunk.subarray(0, bytesRead));
+        offset += bytesRead;
+      }
+      if (hash.digest("hex") !== sha256 || identity(await handle.stat({ bigint: true })) !== key)
+        throw new Error("Artifact content snapshot hash mismatch");
+    }
+    if (reusable) {
+      verified.delete(file);
+      verified.set(file, key);
+      if (verified.size > 256) verified.delete(verified.keys().next().value!);
+    }
+    return { handle, path, size: Number(info.size) };
   } catch (error) {
     await handle.close();
     throw error;
@@ -182,15 +211,10 @@ export async function resolveSnapshot(workspace: string, path: string, sha256: s
   if (!SHA256_RE.test(sha256)) throw new Error("Invalid hash");
   normalizeArtifactPath(path);
   const snapshotDirectory = join(metadataRoot(workspace), "artifact-content");
-  const snapshotEntry = await readdir(snapshotDirectory, { withFileTypes: true })
-    .then((entries) => entries.find((entry) => entry.isFile() && entry.name === sha256))
-    .catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-  if (snapshotEntry) {
-    const snapshot = join(snapshotDirectory, snapshotEntry.name);
-    if (await existingSnapshotValid(snapshot, sha256)) return openRegularFile(snapshot, path);
+  try {
+    return await verifiedFile(join(snapshotDirectory, sha256), path, sha256, true);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
   // Legacy fallback: preserve correctness rather than returning whatever now
@@ -203,9 +227,5 @@ export async function resolveSnapshot(workspace: string, path: string, sha256: s
       throw new Error("Symlinks are not available for automatic artifact preview");
   }
   const current = await resolveWorkspaceFile(workspace, path);
-  const currentInfo = await lstat(current);
-  if (!currentInfo.isFile() || (await sha256File(current)) !== sha256) {
-    throw new Error("Immutable content for this artifact version is unavailable");
-  }
-  return openRegularFile(current, path);
+  return verifiedFile(current, path, sha256, false);
 }

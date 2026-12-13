@@ -12,6 +12,7 @@ const panel = z.strictObject({
     ]),
   ]),
   viewer_id: z.string().optional(),
+  anchorSha256: z.string().optional(),
   column: z.string().optional(),
   mapping: z.strictObject({ path: z.string(), sha256: z.string() }).optional(),
 });
@@ -59,6 +60,7 @@ function compile(p: z.infer<typeof panel>): Panel {
     source: { path, binding: "live" },
     viewerId: p.viewer_id ?? "science." + scienceKind(path),
     density: p.files[1] ? { path: p.files[1].path, binding: "live" } : undefined,
+    anchorSha256: p.anchorSha256,
     column: p.column,
     mapping: p.mapping ? { ...p.mapping, binding: "artifact" } : undefined,
   };

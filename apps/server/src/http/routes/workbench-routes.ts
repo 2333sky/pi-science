@@ -39,15 +39,25 @@ function sources(row: Row) {
     ...(p.density ? [p.density] : []),
   ]);
 }
-async function pin(cwd: string, source: Panel["source"], previous: Row | null): Promise<void> {
+class InputPending extends Error {}
+class InputChanged extends Error {}
+type SaveOptions = Pick<ReturnType<typeof saveSchema.parse>, "observed" | "copyFrom">;
+async function pin(
+  cwd: string,
+  source: Panel["source"],
+  authorized: Panel["source"][],
+  expected?: string,
+  interactive = false,
+): Promise<void> {
   if (source.binding === "snapshot") {
     if (
-      !previous ||
-      !sources(previous).some(
+      !authorized.some(
         (s) => s.binding === "snapshot" && s.path === source.path && s.sha256 === source.sha256,
       )
     )
       throw new Error("Unknown snapshot");
+    const snapshot = await resolveSnapshot(cwd, source.path, source.sha256!);
+    await snapshot.handle.close();
     return;
   }
   if (source.binding === "artifact") {
@@ -59,10 +69,13 @@ async function pin(cwd: string, source: Panel["source"], previous: Row | null): 
   const info = await stat(file);
   if (!info.isFile()) throw new Error("Invalid input");
   if (info.size > 200 * 1024 * 1024) {
+    if (expected) throw new InputChanged();
     source.binding = "live-unpinned";
     return;
   }
+  if (interactive && !expected) throw new InputPending(source.path);
   source.sha256 = await sha256File(file);
+  if (interactive && expected !== source.sha256) throw new InputChanged();
   await persistArtifactFile(cwd, file, source.sha256);
   source.binding = "snapshot";
 }
@@ -122,9 +135,12 @@ export function registerWorkbenchRoutes(
     base + "/:id",
     async (request, reply) => {
       const { projectId } = await project(request.query);
-      const result = await db.run(
-        "DELETE FROM scientific_workbenches WHERE project_id=? AND id=? AND revision=?",
-        [projectId, request.params.id, Number(request.query.revision)],
+      const result = await db.serialized("workbench:" + projectId, () =>
+        db.run("DELETE FROM scientific_workbenches WHERE project_id=? AND id=? AND revision=?", [
+          projectId,
+          request.params.id,
+          Number(request.query.revision),
+        ]),
       );
       return reply.code(result.changes ? 204 : 409).send();
     },
@@ -134,7 +150,18 @@ export function registerWorkbenchRoutes(
     if (!parsed.success) return reply.code(400).send({ error: "Invalid workbench" });
     const { cwd, projectId } = await project(request.query);
     const { id, request_id, expected_revision, spec } = parsed.data;
-    return save(reply, cwd, projectId, id, request_id, expected_revision, parsed.data, () => spec);
+    return save(
+      reply,
+      cwd,
+      projectId,
+      id,
+      request_id,
+      expected_revision,
+      parsed.data,
+      () => spec,
+      undefined,
+      parsed.data,
+    );
   });
   app.post(base + "/agent", async (request, reply) => {
     const grant = verifyWorkbench(
@@ -155,6 +182,7 @@ export function registerWorkbenchRoutes(
         viewers: Object.entries(viewers).map(([kind, extensions]) => ({
           viewer_id: "science." + kind,
           extensions,
+          ...(kind === "msa" ? { explicitExtensions: ["fa", "faa", "fasta", "fna"] } : {}),
         })),
         templates: workbenchSchema.shape.template.options,
       };
@@ -188,6 +216,7 @@ export function registerWorkbenchRoutes(
     intent: unknown,
     compile: (row: Row | null) => unknown,
     sessionId?: string,
+    options?: SaveOptions,
   ) {
     const digest = createHash("sha256").update(JSON.stringify(intent)).digest("hex");
     return db.serialized("workbench:" + projectId, async () => {
@@ -204,12 +233,25 @@ export function registerWorkbenchRoutes(
       const parsed = workbenchSchema.safeParse(compile(previous));
       if (!parsed.success) return reply.code(400).send();
       const spec = parsed.data;
+      const authorized = previous ? sources(previous) : [];
+      const copy = options?.copyFrom;
+      if (copy) {
+        if (previous || expected_revision !== 0 || copy.id === id) return reply.code(400).send();
+        const original = await get(projectId, copy.id);
+        if (!original || original.revision < copy.revision) return reply.code(403).send();
+        const refs = await db.all<{ path: string; sha256: string }>(
+          "SELECT path,sha256 FROM workbench_snapshot_inputs WHERE project_id=? AND board_id=? AND revision=?",
+          [projectId, copy.id, copy.revision],
+        );
+        for (const ref of refs) authorized.push({ ...ref, binding: "snapshot" });
+      }
       try {
         for (const p of spec.panels) {
-          await pin(cwd, p.source, previous);
-          if (p.density) await pin(cwd, p.density, previous);
+          const seen = options?.observed[p.id];
+          await pin(cwd, p.source, authorized, seen?.source, !!options);
+          if (p.density) await pin(cwd, p.density, authorized, seen?.density, !!options);
           if (p.mapping) {
-            await pin(cwd, p.mapping, previous);
+            await pin(cwd, p.mapping, authorized, seen?.mapping, !!options);
             if (p.mapping.binding === "artifact") {
               const file = await resolveArtifactContent(cwd, p.mapping.path, p.mapping.sha256!);
               try {
@@ -224,7 +266,10 @@ export function registerWorkbenchRoutes(
             }
           }
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof InputPending)
+          return reply.code(422).send({ error: "input_pending", path: error.message });
+        if (error instanceof InputChanged) return reply.code(409).send({ error: "input_changed" });
         return reply.code(422).send({ error: "Unavailable workbench input" });
       }
       const json = JSON.stringify(spec);
@@ -245,6 +290,27 @@ export function registerWorkbenchRoutes(
           sql: "INSERT INTO workbench_requests SELECT ?,?,?,? WHERE changes()=1",
           params: [projectId, request_id, digest, revision],
         },
+        ...spec.panels.flatMap((p) =>
+          [p.source, p.density, p.mapping].flatMap((s) =>
+            s?.binding === "snapshot"
+              ? [
+                  {
+                    sql: "INSERT OR IGNORE INTO workbench_snapshot_inputs SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM workbench_requests WHERE project_id=? AND request_id=? AND digest=?)",
+                    params: [
+                      projectId,
+                      id,
+                      revision,
+                      s.path,
+                      s.sha256!,
+                      projectId,
+                      request_id,
+                      digest,
+                    ],
+                  },
+                ]
+              : [],
+          ),
+        ),
       ]);
       if (!result?.changes) return reply.code(409).send();
       if (sessionId && agent)

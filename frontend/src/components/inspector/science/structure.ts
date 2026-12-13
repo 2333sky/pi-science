@@ -3,7 +3,7 @@ import { OrderedSet, SortedArray } from "molstar/lib/mol-data/int";
 import type { MolstarViewerHandle } from "@/lib/viewers/molstar";
 import { residueMapSchema } from "@pi-science/contracts/workbench";
 import type { CoordinateHub } from "./hub";
-import { readBytes } from "./data";
+import { readBytes, type Observe } from "./data";
 
 export async function linkStructure(
   handle: MolstarViewerHandle,
@@ -12,8 +12,9 @@ export async function linkStructure(
   url: string,
   text: string,
   signal: AbortSignal,
+  observe?: Observe,
 ) {
-  const input = await readBytes(url, signal);
+  const input = await readBytes(url, signal, "mapping", observe);
   const mapping = residueMapSchema.parse(JSON.parse(new TextDecoder().decode(input)));
   const hash = Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),

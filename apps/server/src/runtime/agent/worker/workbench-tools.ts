@@ -8,6 +8,7 @@ const panel = Type.Object({
     { minItems: 1, maxItems: 2 },
   ),
   viewer_id: Type.Optional(Type.String()),
+  anchorSha256: Type.Optional(Type.String()),
   column: Type.Optional(Type.String()),
   mapping: Type.Optional(Type.Object({ path: Type.String(), sha256: Type.String() })),
 });
@@ -30,7 +31,7 @@ const definitions = [
   {
     name: "workbench_create",
     description:
-      "Create a workbench of 1–8 panels. For a model and CCP4 map, list the structure first and the map second with role density. Use UUID request_id. For reference links specify an explicit one-based table column and only an existing published bio.pdb-to-ref@1 mapping path and hash. Never invent mapping entries.",
+      "Create a workbench of 1–8 panels. For a model and CCP4 map, list the structure first and the map second with role density. Use UUID request_id. For reference links specify an explicit one-based table column and its known reference sequence anchorSha256 (never guess) and only an existing published bio.pdb-to-ref@1 mapping path and hash. Never invent mapping entries.",
     parameters: Type.Object({
       request_id: id,
       title: Type.String(),

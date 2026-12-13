@@ -1,4 +1,4 @@
-import { useEffectEvent, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffectEvent, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { scienceKind, type ScienceKind } from "@pi-science/contracts/viewers";
 import {
@@ -12,6 +12,7 @@ import type { Inspector } from "@/types/thread";
 import { ApiError, apiRequest } from "@/lib/client/api";
 import { ViewerHost } from "./ViewerHost";
 import { CoordinateHub, type Status } from "./hub";
+import { useInspectorEdit } from "@/lib/ui/use-inspector-edit";
 import { sourceUrl, probe } from "./data";
 
 type Entry = Extract<Inspector, { variant: "workbench" }>;
@@ -25,7 +26,10 @@ function makePanel(path: string, sha256?: string) {
   });
 }
 
+type Seen = Map<string, { hash: string; etag: string | null }>;
 function PanelView({
+  seen,
+  hidden,
   cwd,
   board,
   panel,
@@ -33,10 +37,22 @@ function PanelView({
 }: {
   cwd: string;
   board: string;
+  seen: Seen;
+  hidden: boolean;
   panel: Panel;
   hub: CoordinateHub;
 }) {
   const { t } = useTranslation();
+  const [visited, setVisited] = useState(!hidden);
+  useEffect(() => {
+    if (!hidden) setVisited(true);
+  }, [hidden]);
+  const observe = useCallback(
+    (url: string, hash: string, etag: string | null) => {
+      seen.set(panel.id + url, { hash, etag });
+    },
+    [panel.id, seen],
+  );
   const url = sourceUrl(cwd, board, panel.source);
   const densityUrl = panel.density && sourceUrl(cwd, board, panel.density);
   const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping);
@@ -50,12 +66,19 @@ function PanelView({
       !panel.source.sha256 && url,
       !panel.mapping?.sha256 && mappingUrl,
     ].filter((v): v is string => !!v);
-    if (!urls.length) return;
+    if (!visited || !urls.length) return;
     let baseline: string[] | undefined;
     async function check() {
       try {
         const tags = await Promise.all(urls.map((u) => probe(u, abort.signal)));
         if (abort.signal.aborted) return;
+        if (
+          tags.some((tag, i) => {
+            const loaded = seen.get(panel.id + urls[i])?.etag;
+            return tag && loaded && tag !== loaded;
+          })
+        )
+          setStale(true);
         if (!baseline) baseline = tags.map((tag) => tag ?? "");
         else if (tags.some((tag, i) => tag && tag !== baseline![i])) setStale(true);
       } catch {
@@ -76,18 +99,29 @@ function PanelView({
     densityUrl,
     panel.density?.sha256,
     reload,
+    seen,
+    panel.id,
+    visited,
     panel.source.sha256,
     panel.mapping?.sha256,
   ]);
+  if (!visited) return null;
   if (stale)
     return (
-      <button onClick={() => setReload((n) => n + 1)}>
+      <button
+        onClick={() => {
+          for (const u of [url, densityUrl, mappingUrl]) if (u) seen.delete(panel.id + u);
+          setReload((n) => n + 1);
+        }}
+      >
         {t("science.stale")} · {t("science.reload")}
       </button>
     );
   return (
     <ViewerHost
-      key={url}
+      key={url + reload}
+      observe={observe}
+      anchorSha256={panel.anchorSha256}
       kind={panel.viewerId.slice(8) as ScienceKind}
       filename={panel.source.path.split("/").pop()!}
       url={url}
@@ -102,9 +136,11 @@ function PanelView({
 
 export default function ScientificWorkbench({
   data,
+  tabId,
   controls,
 }: {
   data: Entry;
+  tabId?: string;
   controls?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -119,8 +155,19 @@ export default function ScientificWorkbench({
   const [list, setList] = useState<Summary[]>([]);
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [running, setBusy] = useState(false);
+  const [seen] = useState<Seen>(() => new Map());
+  const [copyFrom, setCopyFrom] = useState<{ id: string; revision: number }>();
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [changed, setChanged] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const { saving, save: saveDraft } = useInspectorEdit(
+    tabId,
+    dirty,
+    dirty && !running && panels.length > 0,
+    () => run(save),
+  );
+  const busy = running || saving;
   const [active, setActive] = useState("");
   const [narrow, setNarrow] = useState(true);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -132,8 +179,7 @@ export default function ScientificWorkbench({
   const sync = useEffectEvent((event: Event) => {
     const next = (event as CustomEvent<Summary & { cwd: string }>).detail;
     if (next.cwd !== cwd) return;
-    loadList();
-    if (next.id !== id || next.revision <= revision) return;
+    if (next.id !== id || next.revision <= revision) return loadList();
     if (dirty || busy) setConflict(true);
     else void run(() => open(id));
   });
@@ -146,11 +192,30 @@ export default function ScientificWorkbench({
   const pending = useRef<{ board: SavedBoard; request: string } | null>(null);
   const api = (suffix = "") => "/api/workbenches" + suffix + "?" + new URLSearchParams({ cwd });
   const refresh = () => apiRequest<Summary[]>(api()).then(setList);
+  const reconcile = useEffectEvent((items: Summary[]) => {
+    setList(items);
+    if (!revision || busy) return;
+    const latest = items.find((item) => item.id === id);
+    if (!latest || latest.revision <= revision) return;
+    if (dirty) setConflict(true);
+    else void run(() => open(id));
+  });
   const loadList = useEffectEvent(() => {
-    void refresh().catch(() => setError(t("science.failed")));
+    void apiRequest<Summary[]>(api())
+      .then((items) => reconcile(items))
+      .catch(() => setError(t("science.failed")));
   });
   useEffect(() => {
     loadList();
+    const check = () => {
+      if (!document.hidden) loadList();
+    };
+    const timer = setInterval(check, 15000);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
   }, [cwd]);
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
@@ -159,6 +224,7 @@ export default function ScientificWorkbench({
     return () => observer.disconnect();
   }, []);
   function edit(patch: Partial<Workbench>) {
+    if (busy) return;
     setDirty(true);
     setError("");
     setBoard((b) => ({ ...b, spec: { ...b.spec, ...patch } }));
@@ -167,6 +233,7 @@ export default function ScientificWorkbench({
     const result = makePanel(path, sha);
     if (!result.success || panels.length >= 8) return setError(t("science.invalid"));
     edit({ panels: [...panels, result.data] });
+    setMaximized("");
     setActive(result.data.id);
     setPath("");
   }
@@ -186,24 +253,48 @@ export default function ScientificWorkbench({
     setError("");
     try {
       await action();
+      return true;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setConflict(true);
+      if (e instanceof ApiError && e.message === "input_changed") setChanged(true);
+      else if (e instanceof ApiError && e.message === "input_pending")
+        setError(t("science.pending", { path: (e.detail as { path: string }).path }));
+      else if (e instanceof ApiError && e.status === 409) setConflict(true);
       else setError(t("science.failed"));
+      return false;
     } finally {
       setBusy(false);
     }
   }
   async function open(key: string) {
     const next = await apiRequest<SavedBoard>(api("/" + key));
+    setCopyFrom(undefined);
+    setChanged(false);
+    if (next.id !== id) {
+      seen.clear();
+      setStatuses({});
+      setRefreshKey((n) => n + 1);
+    }
     setBoard({ ...next, spec: workbenchSchema.parse(next.spec) });
     setActive("");
     setMaximized("");
     setConflict(false);
     setDirty(false);
-    setStatuses({});
   }
   async function save() {
-    if (!workbenchSchema.safeParse(spec).success) return setError(t("science.invalid"));
+    if (!workbenchSchema.safeParse(spec).success) throw new Error("invalid");
+    const observed = Object.fromEntries(
+      panels.map((p) => [
+        p.id,
+        Object.fromEntries(
+          (["source", "density", "mapping"] as const).flatMap((role) => {
+            const s = p[role];
+            if (!s || s.sha256) return [];
+            const info = seen.get(p.id + sourceUrl(cwd, id, s));
+            return info ? [[role, info.hash]] : [];
+          }),
+        ),
+      ]),
+    );
     if (pending.current?.board !== board) pending.current = { board, request: crypto.randomUUID() };
     await apiRequest(api(), {
       method: "POST",
@@ -211,14 +302,19 @@ export default function ScientificWorkbench({
       body: JSON.stringify({
         id,
         expected_revision: revision,
+        observed,
+        copyFrom,
         request_id: pending.current.request,
         spec,
       }),
     });
     await open(id);
-    await refresh();
+    void refresh().catch(() => setError(t("science.failed")));
   }
   function reset() {
+    setCopyFrom(undefined);
+    setChanged(false);
+    seen.clear();
     setConflict(false);
     setDirty(false);
     setActive("");
@@ -235,15 +331,17 @@ export default function ScientificWorkbench({
     template === "single" ||
     panels.some((p) => p.id === maximized);
   const selected = panels.some((p) => p.id === active) ? active : panels[0]?.id;
+  const capacity =
+    template === "rows-2" || template === "cols-2" ? 2 : template.startsWith("main-") ? 3 : 4;
   const start = tabs
     ? 0
     : Math.floor(
         Math.max(
           0,
           panels.findIndex((p) => p.id === selected),
-        ) / 4,
-      ) * 4;
-  const visible = Math.min(4, panels.length - start);
+        ) / capacity,
+      ) * capacity;
+  const visible = Math.min(capacity, panels.length - start);
   const rows = narrow || template === "rows-2";
   const cols = visible < 2 || tabs ? 1 : visible >= 3 ? 2 : rows ? 1 : 2;
   const count = tabs ? 1 : visible >= 3 ? 2 : Math.max(1, visible / cols);
@@ -267,7 +365,7 @@ export default function ScientificWorkbench({
         <button
           className={input}
           disabled={!dirty || !panels.length}
-          onClick={() => void run(save)}
+          onClick={() => void saveDraft()}
         >
           {t("science.save")}
         </button>
@@ -346,8 +444,24 @@ export default function ScientificWorkbench({
           </select>
         </form>
       </fieldset>
-      {conflict && (
+      {changed && (
         <div role="alert">
+          {t("science.changed")}
+          <button
+            className={input}
+            disabled={busy}
+            onClick={() => {
+              seen.clear();
+              setRefreshKey((n) => n + 1);
+              setChanged(false);
+            }}
+          >
+            {t("science.reload")}
+          </button>
+        </div>
+      )}
+      {conflict && (
+        <fieldset disabled={busy} role="alert">
           {t("science.conflict")}
           <button className={input} onClick={() => setConflict(false)}>
             {t("science.keep")}
@@ -358,43 +472,22 @@ export default function ScientificWorkbench({
           <button
             className={input}
             onClick={() => {
-              setBoard({
-                ...board,
-                id: crypto.randomUUID(),
-                revision: 0,
-                spec: {
-                  ...spec,
-                  panels: panels.map((p) => ({
-                    ...p,
-                    source:
-                      p.source.binding === "snapshot"
-                        ? { path: p.source.path, binding: "live" }
-                        : p.source,
-                    density:
-                      p.density?.binding === "snapshot"
-                        ? { path: p.density.path, binding: "live" }
-                        : p.density,
-                    mapping:
-                      p.mapping?.binding === "snapshot"
-                        ? { path: p.mapping.path, binding: "live" }
-                        : p.mapping,
-                  })),
-                },
-              });
+              setCopyFrom({ id, revision });
+              setBoard({ ...board, id: crypto.randomUUID(), revision: 0 });
               setConflict(false);
               setDirty(true);
             }}
           >
             {t("science.copy")}
           </button>
-        </div>
+        </fieldset>
       )}
       {error && (
         <div role="alert" className="text-error-text">
           {error}
         </div>
       )}
-      {(tabs || panels.length > 4) && (
+      {(tabs || panels.length > capacity) && (
         <div className="flex gap-2">
           {panels.map((p) => (
             <button
@@ -419,8 +512,8 @@ export default function ScientificWorkbench({
         }}
       >
         {panels.map((p, index) => {
-          const main = visible === 3 && !tabs && index === start;
-          const hidden = tabs ? selected !== p.id : index < start || index >= start + 4;
+          const main = visible === 3 && template !== "grid-2x2" && !tabs && index === start;
+          const hidden = tabs ? selected !== p.id : index < start || index >= start + capacity;
           const update = (patch: Partial<Panel>, field: HTMLInputElement) => {
             const result = panelSchema.safeParse({ ...p, ...patch });
             if (!result.success) {
@@ -537,32 +630,67 @@ export default function ScientificWorkbench({
                     if (value === (p.mapping?.path ?? p.column ?? "")) return;
                     update(
                       p.viewerId === "science.table"
-                        ? { column: value || undefined }
+                        ? { column: value || undefined, anchorSha256: undefined }
                         : { mapping: value ? { path: value, binding: "live" } : undefined },
                       e.currentTarget,
                     );
                   }}
                 />
               )}
+              {p.viewerId === "science.table" && p.column && (
+                <input
+                  key={p.anchorSha256 ?? "anchor"}
+                  disabled={busy}
+                  className={input}
+                  defaultValue={p.anchorSha256}
+                  placeholder={t("science.anchor")}
+                  aria-label={t("science.anchor")}
+                  onChange={() => setDirty(true)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    const hash = e.target.value.trim().toLowerCase();
+                    if (hash !== (p.anchorSha256 ?? ""))
+                      update({ anchorSha256: hash || undefined }, e.currentTarget);
+                  }}
+                />
+              )}
               <div className="min-h-0 flex-1 overflow-auto">
-                <PanelView cwd={cwd} board={id} panel={p} hub={hub} />
+                <PanelView
+                  key={refreshKey}
+                  hidden={hidden}
+                  seen={seen}
+                  cwd={cwd}
+                  board={copyFrom?.id ?? id}
+                  panel={p}
+                  hub={hub}
+                />
               </div>
             </section>
           );
         })}
-        {cols === 2 && (
+        {!busy && cols === 2 && (
           <Divider
             x
             ratio={spec.splitX ?? 0.5}
             change={(splitX) => edit({ splitX })}
-            half={visible === 3 && template === "main-top-2" ? (spec.splitY ?? 0.5) : 0}
+            half={
+              visible === 3 && template !== "grid-2x2" && template === "main-top-2"
+                ? (spec.splitY ?? 0.5)
+                : 0
+            }
           />
         )}
-        {count === 2 && (
+        {!busy && count === 2 && (
           <Divider
             ratio={spec.splitY ?? 0.5}
             change={(splitY) => edit({ splitY })}
-            half={visible === 3 && template !== "main-top-2" ? (spec.splitX ?? 0.5) : 0}
+            half={
+              visible === 3 && template !== "grid-2x2" && template !== "main-top-2"
+                ? (spec.splitX ?? 0.5)
+                : 0
+            }
           />
         )}
       </div>

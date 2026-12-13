@@ -24,6 +24,7 @@ export const panelSchema = z
     source,
     viewerId: z.string(),
     settingsVersion: z.literal(1),
+    anchorSha256: hash.optional(),
     column: z.string().min(1).max(128).optional(),
     density: source.optional(),
     mapping: source.optional(),
@@ -35,6 +36,7 @@ export const panelSchema = z
     return (
       !!kind &&
       p.viewerId === "science." + kind &&
+      (!p.anchorSha256 || (kind === "table" && !!p.column)) &&
       (!p.column || kind === "table") &&
       (!p.density || (kind === "molecule" && /\.(ccp4|map|mrc)$/i.test(p.density.path))) &&
       (!p.mapping || kind === "molecule")
@@ -61,6 +63,11 @@ export const saveSchema = z.strictObject({
   id: z.uuid(),
   request_id: z.uuid(),
   expected_revision: z.int().nonnegative(),
+  copyFrom: z.strictObject({ id: z.uuid(), revision: z.int().positive() }).optional(),
+  observed: z.record(
+    z.uuid(),
+    z.strictObject({ source: hash.optional(), mapping: hash.optional(), density: hash.optional() }),
+  ),
   spec: workbenchSchema,
 });
 export type Workbench = z.infer<typeof workbenchSchema>;

@@ -1,6 +1,11 @@
 {
+  "science.anchor": "参考序列 SHA-256",
+  "science.unverified": "未验证",
+  "science.changed": "文件已变更或尚未加载。请重新加载后再保存。",
+  "science.pending": "请打开面板，等待 {{path}} 加载完毕后再保存。如果文件超过上限，请移除该文件。",
+  "science.large": "文件超过此视图的内存上限。",
+  "science.copy": "保留锁定版本并复制草稿",
   "science.keep": "保留草稿",
-  "science.copy": "用当前文件复制草稿",
   "science.latest": "打开最新工作台",
   "science.truncated": "仅联动预览范围内的行",
   "science.single": "单面板",

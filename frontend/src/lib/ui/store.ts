@@ -309,7 +309,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     const id = inspectorTabId(data);
     const currentTabs = state.inspectorTabs;
     const existing = currentTabs.findIndex((tab) => tab.id === id);
-    const nextData = existing !== -1 && (state.inspectorEdits[id]?.dirty || state.inspectorEdits[id]?.saving) ? currentTabs[existing].data : data;
+    // Workbench entries carry add/open intents. The mounted workbench guards its own draft.
+    const nextData = data.variant!=="workbench" && existing !== -1 && (state.inspectorEdits[id]?.dirty || state.inspectorEdits[id]?.saving) ? currentTabs[existing].data : data;
     const inspectorTabs = existing === -1
       ? [...currentTabs, { id, data }]
       : currentTabs.map((tab, index) => index === existing ? { ...tab, data: nextData } : tab);

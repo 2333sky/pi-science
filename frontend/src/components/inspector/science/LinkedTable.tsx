@@ -9,11 +9,13 @@ export function LinkedTable({
   hub,
   id,
   column,
+  anchorSha256,
 }: {
   table: TableData;
   hub: CoordinateHub;
   id: string;
   column: string;
+  anchorSha256?: string;
 }) {
   const { t } = useTranslation();
   const list = useRef<VirtuosoHandle>(null);
@@ -24,27 +26,37 @@ export function LinkedTable({
     [table, index],
   );
   const lookup = useMemo(() => {
-    const map = new Map<number, number>();
-    positions.forEach((key, i) => map.set(key, map.has(key) ? -1 : i));
+    const map = new Map<number, number[]>();
+    positions.forEach((key, i) => {
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(i);
+    });
     return map;
   }, [positions]);
   const valid = index >= 0 && table.columns.lastIndexOf(column) === index;
-  useEffect(
-    () =>
-      !valid
-        ? undefined
-        : hub.bind(id, (event) => {
-            select(-1);
-            if (event.intent === "clear") return;
-            const row = lookup.get(Number(event.keys[0]));
-            if (row === undefined || row < 0 || event.keys.length !== 1)
-              return hub.report(id, row === undefined ? "unmapped" : "ambiguous");
-            select(row);
-            list.current?.scrollToIndex({ index: row, align: "center" });
-            hub.report(id, "mapped");
-          }),
-    [id, hub, lookup, valid],
-  );
+  useEffect(() => {
+    select(-1);
+    if (!valid || !anchorSha256) {
+      hub.report(id, "unverified");
+      return () => hub.report(id, undefined);
+    }
+    return hub.bind(
+      id,
+      (event) => {
+        select(-1);
+        if (event.intent === "clear") return;
+        if (event.keys.length !== 1) return hub.report(id, "ambiguous");
+        const pos = Number(event.keys[0]),
+          rows = lookup.get(pos);
+        if (!rows) return hub.report(id, "unmapped");
+        select(pos);
+        list.current?.scrollToIndex({ index: rows[0]!, align: "center" });
+        hub.report(id, "mapped");
+      },
+      anchorSha256,
+    );
+  }, [id, hub, lookup, valid, anchorSha256]);
   if (!valid) return <div role="alert">{t("science.column")}</div>;
   const cells = (values: string[]) =>
     values.map((v, i) => (
@@ -64,11 +76,12 @@ export function LinkedTable({
         data={table.rows}
         itemContent={(i, row) => (
           <button
-            aria-pressed={selected === i}
+            aria-pressed={selected === positions[i]}
             className="w-full border-b border-border py-2 text-left hover:bg-surface-2 aria-pressed:bg-blue-500/20"
             onClick={() => {
-              select(i);
-              hub.select(id, positions[i]!);
+              const pos = positions[i]!;
+              select(pos || -1);
+              if (anchorSha256) hub.select(id, pos);
             }}
           >
             {cells(row)}

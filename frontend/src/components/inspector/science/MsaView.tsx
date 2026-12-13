@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { mountMsa, bindReference } from "seqloom/host";
 import WorkerFactory from "seqloom/worker/entry?worker";
-import { readBytes } from "./data";
+import { readBytes, SizeLimit } from "./data";
 import type { ViewerProps } from "./ViewerHost";
 
-export function MsaView({ filename, url, text, hub, id }: ViewerProps) {
+export function MsaView({ filename, url, text, hub, id, observe }: ViewerProps) {
   const host = useRef<HTMLDivElement>(null);
   const { t, i18n } = useTranslation();
+  const [large, setLarge] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -20,9 +21,20 @@ export function MsaView({ filename, url, text, hub, id }: ViewerProps) {
           ? "fasta"
           : "auto";
     setFailed(false);
+    setLarge(false);
     const panel = mountMsa(host.current!, {
       format,
-      source: text != null ? new TextEncoder().encode(text) : (signal) => readBytes(url!, signal),
+      source:
+        text != null
+          ? new TextEncoder().encode(text)
+          : async (signal) => {
+              try {
+                return await readBytes(url!, signal, "msa", observe);
+              } catch (error) {
+                if (!signal.aborted && error instanceof SizeLimit) setLarge(true);
+                throw error;
+              }
+            },
       signal: controller.signal,
       theme: theme(),
       locale: i18n.language.startsWith("zh") ? "zh" : "en",
@@ -59,10 +71,10 @@ export function MsaView({ filename, url, text, hub, id }: ViewerProps) {
       controller.abort();
       panel.dispose();
     };
-  }, [filename, url, text, hub, id, i18n.language]);
+  }, [filename, url, text, hub, id, observe, i18n.language]);
   return (
     <div className="relative h-full min-h-0">
-      {failed && <div role="alert">{t("science.failed")}</div>}
+      {failed && <div role="alert">{t(large ? "science.large" : "science.failed")}</div>}
       <div ref={host} className="h-full overflow-hidden" />
     </div>
   );

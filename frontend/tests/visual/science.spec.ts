@@ -29,7 +29,9 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
       for (let z = 3; z <= 4; z++) volume.writeFloatLE(1, 1024 + 4 * (x + 8 * y + 64 * z));
   const files: Record<string, string> = {
     "demo.a3m": ">ref\nKk-V\n>other\nKA-\n",
-    "positions.csv": "pos,label\n1,first\n2,insertion\n3,missing\n",
+    "positions.csv":
+      "pos,label\n1,first\n2,insertion\n3,missing\n" +
+      Array.from({ length: 18 }, (_, i) => "1,variant-" + i + "\n").join(""),
     "sample.pdb": pdb,
     "mapping.json": JSON.stringify({
       schemaVersion: 1,
@@ -40,7 +42,17 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
       entries: [{ ref: 1, local: { chain: "A", authSeq: 1, insCode: "B" } }],
     }),
   };
-  await page.route("**/api/workbenches**", (route) => route.fulfill({ json: [] }));
+  let finishSave!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  await page.route("**/api/workbenches**", async (route) => {
+    if (route.request().method() === "POST") {
+      await gate;
+      return route.fulfill({ status: 409, json: { error: "input_changed" } });
+    }
+    return route.fulfill({ json: [] });
+  });
   await page.route("**/api/files**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/files" && !url.searchParams.get("subdir")) {
@@ -92,6 +104,13 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
   const col = board.getByPlaceholder(/position column/);
   await col.fill("pos");
   await col.press("Enter");
+  await expect(board.getByText("Unverified", { exact: true })).toBeVisible();
+  const anchor = board.getByPlaceholder("Reference sequence SHA-256");
+  await anchor.fill(hash("other"));
+  await anchor.press("Enter");
+  await expect(board.getByText("Stale", { exact: true })).toHaveCount(3);
+  await anchor.fill(hash("KKV"));
+  await anchor.press("Enter");
   await expect(board.getByText(/\d+ atoms/)).toBeVisible();
   await expect.poll(() => page.workers().length).toBeGreaterThanOrEqual(2);
   const canvas = await board.locator(".msp-plugin canvas").first().elementHandle();
@@ -99,6 +118,10 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
   expect(await canvas!.evaluate((e) => e.isConnected)).toBe(true);
   const first = board.getByRole("button", { name: /first/ });
   await first.click();
+  await expect(board.getByRole("button", { name: /variant-0/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(board.getByText("Linked", { exact: true })).toHaveCount(3, { timeout: 5000 });
   await board.getByRole("button", { name: /insertion/ }).click();
   await expect(board.getByText("Unmapped", { exact: true })).toHaveCount(2);
@@ -137,6 +160,28 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
     return samples.sort((a, b) => a - b);
   });
   console.log("Table to MSA and structure, next frame P95 (ms)", timings[18]);
+  const dividers = board.getByRole("separator", { name: "", exact: true });
+  await expect(dividers).toHaveCount(2);
+  const post = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().includes("/api/workbenches"),
+  );
+  await board.getByRole("button", { name: "Save & pin" }).click();
+  const payload = (await post).postDataJSON();
+  expect(Object.values(payload.observed)).toEqual(
+    expect.arrayContaining([
+      { source: hash(files["demo.a3m"]!) },
+      { source: hash(files["positions.csv"]!) },
+      {
+        source: hash(pdb),
+        density: createHash("sha256").update(volume).digest("hex"),
+        mapping: hash(files["mapping.json"]!),
+      },
+    ]),
+  );
+  await expect(dividers).toHaveCount(0);
+  finishSave();
+  await expect(board.getByText(/File changed/)).toBeVisible();
+  await expect(dividers).toHaveCount(2);
   await page.keyboard.press("Escape");
   expect(await canvas!.evaluate((e) => e.isConnected)).toBe(true);
   // Open five more structures. The original remains in the flat pool, and
@@ -155,8 +200,6 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
   const paused = board.locator("section").filter({ hasText: "Resume interaction" });
   await expect(paused).toHaveCount(3);
   await board.getByRole("button", { name: "sample.pdb", exact: true }).first().click();
-  const restore = board.getByRole("button", { name: "Resume interaction" }).first();
-  await restore.click({ timeout: 4000 });
   await expect(board.getByText(/\d+ atoms/).filter({ visible: true })).toBeVisible();
   await expect(board.locator(".msp-plugin")).toHaveCount(3);
 });

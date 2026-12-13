@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { viewerInput, type ScienceKind } from "@pi-science/contracts/viewers";
 import type { CoordinateHub } from "./hub";
 import { ErrorBoundary } from "../../ErrorBoundary";
-import { readBytes } from "./data";
+import { readBytes, SizeLimit, type Observe } from "./data";
 import { WebGLSlot } from "./WebGLSlot";
 export interface ViewerProps {
   filename: string;
@@ -12,6 +12,8 @@ export interface ViewerProps {
   text?: string | null;
   hub?: CoordinateHub;
   id?: string;
+  observe?: Observe;
+  anchorSha256?: string;
   column?: string;
   densityUrl?: string;
   mappingUrl?: string;
@@ -42,17 +44,19 @@ export function ViewerHost({ kind, ...props }: ViewerProps & { kind: ScienceKind
   const load = viewerInput[kind];
   const { View, webgl } = registry[kind];
   const { t } = useTranslation();
-  const { url } = props;
+  const { url, observe } = props;
+  const supplied = load === "text" ? props.text != null : props.bytes != null;
   const [data, setData] = useState<{
     url: string;
     bytes?: ArrayBuffer;
     text?: string;
     failed?: boolean;
+    large?: boolean;
   }>();
   useEffect(() => {
-    if (!url || load === "url") return;
+    if (supplied || !url || load === "url") return;
     const c = new AbortController();
-    void readBytes(url, c.signal)
+    void readBytes(url, c.signal, load, observe)
       .then((bytes) => {
         if (!c.signal.aborted)
           setData(
@@ -64,16 +68,17 @@ export function ViewerHost({ kind, ...props }: ViewerProps & { kind: ScienceKind
               : { url, bytes },
           );
       })
-      .catch(() => {
-        if (!c.signal.aborted) setData({ url, failed: true });
+      .catch((error) => {
+        if (!c.signal.aborted) setData({ url, failed: true, large: error instanceof SizeLimit });
       });
     return () => c.abort();
-  }, [url, load]);
+  }, [url, load, supplied, observe]);
   const current = data?.url === url ? data : undefined;
   const text = props.text ?? current?.text;
   const bytes = props.bytes ?? current?.bytes;
   const loading = <div className="p-3 text-xs text-muted">{t("filePreview.loading")}</div>;
-  if (current?.failed) return <div role="alert">{t("science.failed")}</div>;
+  if (!supplied && current?.failed)
+    return <div role="alert">{t(current.large ? "science.large" : "science.failed")}</div>;
   if ((load === "bytes" && !bytes) || (load === "text" && text == null)) return loading;
   const view = <View {...props} text={text!} bytes={bytes!} />;
   return (

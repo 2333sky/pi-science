@@ -8,7 +8,14 @@ import { ToggleBtn } from "./ToggleBtn";
  *  when the data has a numeric column to plot (P1-5 native chart surface). */
 import type { ViewerProps } from "./science/ViewerHost";
 import { LinkedTable } from "./science/LinkedTable";
-export function TableView({ filename, text, hub, column, id }: ViewerProps & { text: string }) {
+export function TableView({
+  filename,
+  text,
+  hub,
+  column,
+  id,
+  anchorSha256,
+}: ViewerProps & { text: string }) {
   const { t } = useTranslation();
   const table = useMemo(() => parseTableFile(filename, text), [filename, text]);
   const [view, setView] = useState<"table" | "chart">("table");
@@ -34,7 +41,13 @@ export function TableView({ filename, text, hub, column, id }: ViewerProps & { t
       )}
       <div data-testid="table-preview-scroller" className="min-h-0 flex-1 overflow-auto">
         {hub && column && id && view === "table" ? (
-          <LinkedTable table={table} hub={hub} column={column} id={id} />
+          <LinkedTable
+            anchorSha256={anchorSha256}
+            table={table}
+            hub={hub}
+            column={column}
+            id={id}
+          />
         ) : view === "chart" && chartable ? (
           <TableChart table={table} />
         ) : (

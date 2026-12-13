@@ -2,7 +2,7 @@ import { AgentSessionRegistry } from "../../runtime/agent/agent-session-registry
 import { signWorkbench } from "../../runtime/agent/workbench-grant.js";
 import { expect, it, vi } from "vitest";
 import fastify from "fastify";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, writeFile, rm, mkdir, truncate, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,16 +25,17 @@ it("pins project bytes across restart, serializes retries and guards revisions a
     });
     const path = "demo.a3m";
     await writeFile(join(cwd, path), "abcdefgh");
+    const panelId = randomUUID();
+    const digest = (value: string) => createHash("sha256").update(value).digest("hex");
     const payload = {
+      observed: { [panelId]: { source: digest("abcdefgh") } },
       id: randomUUID(),
       request_id: randomUUID(),
       expected_revision: 0,
       spec: {
         title: "Test",
         template: "auto",
-        panels: [
-          { id: randomUUID(), source: { path }, viewerId: "science.msa", settingsVersion: 1 },
-        ],
+        panels: [{ id: panelId, source: { path }, viewerId: "science.msa", settingsVersion: 1 }],
       },
     };
     const base = "/api/workbenches";
@@ -109,8 +110,35 @@ it("pins project bytes across restart, serializes retries and guards revisions a
         )
       ).body,
     ).toBe("density");
-    const save = (body: typeof payload) =>
-      app.inject({ method: "POST", url: base + query, payload: body });
+    const save = (body: object) => app.inject({ method: "POST", url: base + query, payload: body });
+    await writeFile(join(cwd, "map.json"), "new mapping");
+    for (const role of ["mapping", "density"]) {
+      const result = await save({
+        ...payload,
+        observed: { [panelId]: { source: digest("structure"), [role]: digest("old") } },
+        spec: {
+          ...payload.spec,
+          panels: [
+            {
+              ...payload.spec.panels[0],
+              source: { path: "model.pdb" },
+              viewerId: "science.molecule",
+              [role]: { path: role === "mapping" ? "map.json" : "map.mrc" },
+            },
+          ],
+        },
+      });
+      expect(result.statusCode).toBe(409);
+      expect(result.json().error).toBe("input_changed");
+    }
+    const pending = await save({ ...payload, observed: {} });
+    expect(pending.statusCode).toBe(422);
+    expect(pending.json()).toEqual({ error: "input_pending", path });
+    await writeFile(join(cwd, path), "overwritten");
+    const mismatch = await save(payload);
+    expect(mismatch.statusCode).toBe(409);
+    expect(mismatch.json().error).toBe("input_changed");
+    await writeFile(join(cwd, path), "abcdefgh");
     const [a, b] = await Promise.all([save(payload), save(payload)]);
     expect(a.statusCode, a.body).toBe(200);
     expect(a.json()).toEqual(b.json());
@@ -143,11 +171,35 @@ it("pins project bytes across restart, serializes retries and guards revisions a
     }
     source.path = path;
     await truncate(join(cwd, path), 200 * 1024 * 1024 + 1);
+    expect((await update()).statusCode).toBe(409);
+    payload.observed = {};
     const results = await Promise.all([update(), update()]);
     expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     expect((await app.inject(url + query)).json().spec.panels[0].source.binding).toBe(
       "live-unpinned",
     );
+    await rm(join(cwd, path));
+    const copy = {
+      ...payload,
+      id: randomUUID(),
+      request_id: randomUUID(),
+      copyFrom: { id: payload.id, revision: 1 },
+      spec: saved.spec,
+    };
+    expect((await save(copy)).statusCode).toBe(200);
+    expect(
+      (await app.inject(base + "/" + copy.id + "/content/" + hash + query + "&path=" + path)).body,
+    ).toBe("abcdefgh");
+    expect(
+      (
+        await save({
+          ...copy,
+          id: randomUUID(),
+          request_id: randomUUID(),
+          copyFrom: { id: pairId, revision: 1 },
+        })
+      ).statusCode,
+    ).toBe(422);
   } finally {
     await app.close();
     await db.close();
