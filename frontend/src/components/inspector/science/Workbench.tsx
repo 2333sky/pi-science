@@ -32,30 +32,55 @@ function PanelView({
   hidden,
   cwd,
   board,
+  revision,
+  onTableRead,
   panel,
   hub,
 }: {
   cwd: string;
   board: string;
+  revision: number;
+  onTableRead: (id: string, hash: string) => void;
   seen: Seen;
   hidden: boolean;
   panel: Panel;
   hub: CoordinateHub;
 }) {
   const { t } = useTranslation();
+  const [largeInput, setLargeInput] = useState(false);
+  const sizes = useRef(new Map<string, number>());
   const [visited, setVisited] = useState(!hidden);
   useEffect(() => {
-    if (!hidden) setVisited(true);
-  }, [hidden]);
+    if (!hidden) {
+      setVisited(true);
+      return;
+    }
+    if (largeInput) {
+      setVisited(false);
+      return;
+    }
+    // Release dormant workers and decoded data after a short tab-switch grace period.
+    const timer = setTimeout(() => setVisited(false), 30000);
+    return () => clearTimeout(timer);
+  }, [hidden, largeInput]);
+  const [content, setContent] = useState<string>();
   const observe = useCallback(
-    (url: string, hash: string, etag: string | null) => {
+    (url: string, hash: string, etag: string | null, size: number) => {
+      sizes.current.set(url, size);
+      // Eight panel slots bound the hidden input cache to at most 64 MiB.
+      if ([...sizes.current.values()].reduce((sum, n) => sum + n, 0) > 8 * 1024 * 1024)
+        setLargeInput(true);
       seen.set(panel.id + url, { hash, etag });
+      if (panel.viewerId === "science.table") {
+        setContent(hash);
+        onTableRead(panel.id, hash);
+      }
     },
-    [panel.id, seen],
+    [panel.id, panel.viewerId, onTableRead, seen],
   );
-  const url = sourceUrl(cwd, board, panel.source);
-  const densityUrl = panel.density && sourceUrl(cwd, board, panel.density);
-  const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping);
+  const url = sourceUrl(cwd, board, panel.source, revision);
+  const densityUrl = panel.density && sourceUrl(cwd, board, panel.density, revision);
+  const mappingUrl = panel.mapping && sourceUrl(cwd, board, panel.mapping, revision);
   const [stale, setStale] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -105,6 +130,9 @@ function PanelView({
     panel.source.sha256,
     panel.mapping?.sha256,
   ]);
+  useEffect(() => {
+    if (stale) hub.invalidate();
+  }, [stale, hub]);
   if (!visited) return null;
   if (stale)
     return (
@@ -121,7 +149,7 @@ function PanelView({
     <ViewerHost
       key={url + reload}
       observe={observe}
-      anchorSha256={panel.anchorSha256}
+      anchorSha256={content && panel.tableSha256 === content ? panel.anchorSha256 : undefined}
       kind={panel.viewerId.slice(8) as ScienceKind}
       filename={panel.source.path.split("/").pop()!}
       url={url}
@@ -157,6 +185,21 @@ export default function ScientificWorkbench({
   const [error, setError] = useState("");
   const [running, setBusy] = useState(false);
   const [seen] = useState<Seen>(() => new Map());
+  const onTableRead = useCallback((id: string, hash: string) => {
+    setBoard((current) => {
+      const table = current.spec.panels.find((p) => p.id === id);
+      if (!table?.anchorSha256 || table.tableSha256 === hash) return current;
+      return {
+        ...current,
+        spec: {
+          ...current.spec,
+          panels: current.spec.panels.map((p) =>
+            p === table ? { ...p, anchorSha256: undefined, tableSha256: undefined } : p,
+          ),
+        },
+      };
+    });
+  }, []);
   const [copyFrom, setCopyFrom] = useState<{ id: string; revision: number }>();
   const [refreshKey, setRefreshKey] = useState(0);
   const [changed, setChanged] = useState(false);
@@ -256,6 +299,8 @@ export default function ScientificWorkbench({
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.message === "input_changed") setChanged(true);
+      else if (e instanceof ApiError && e.message === "input_too_large")
+        setError(t("science.tooLargeToSave", { path: (e.detail as { path: string }).path }));
       else if (e instanceof ApiError && e.message === "input_pending")
         setError(t("science.pending", { path: (e.detail as { path: string }).path }));
       else if (e instanceof ApiError && e.status === 409) setConflict(true);
@@ -451,6 +496,7 @@ export default function ScientificWorkbench({
             className={input}
             disabled={busy}
             onClick={() => {
+              hub.invalidate();
               seen.clear();
               setRefreshKey((n) => n + 1);
               setChanged(false);
@@ -521,6 +567,7 @@ export default function ScientificWorkbench({
               setError(t("science.invalid"));
               return;
             }
+            hub.invalidate();
             setStatuses((prev) => {
               const next = { ...prev };
               delete next[p.id];
@@ -630,7 +677,11 @@ export default function ScientificWorkbench({
                     if (value === (p.mapping?.path ?? p.column ?? "")) return;
                     update(
                       p.viewerId === "science.table"
-                        ? { column: value || undefined, anchorSha256: undefined }
+                        ? {
+                            column: value || undefined,
+                            anchorSha256: undefined,
+                            tableSha256: undefined,
+                          }
                         : { mapping: value ? { path: value, binding: "live" } : undefined },
                       e.currentTarget,
                     );
@@ -643,6 +694,7 @@ export default function ScientificWorkbench({
                   disabled={busy}
                   className={input}
                   defaultValue={p.anchorSha256}
+                  title={t("science.manual")}
                   placeholder={t("science.anchor")}
                   aria-label={t("science.anchor")}
                   onChange={() => setDirty(true)}
@@ -651,8 +703,28 @@ export default function ScientificWorkbench({
                   }}
                   onBlur={(e) => {
                     const hash = e.target.value.trim().toLowerCase();
-                    if (hash !== (p.anchorSha256 ?? ""))
-                      update({ anchorSha256: hash || undefined }, e.currentTarget);
+                    if (hash === (p.anchorSha256 ?? "")) return;
+                    const tableSha256 = seen.get(
+                      p.id +
+                        sourceUrl(
+                          cwd,
+                          copyFrom?.id ?? id,
+                          p.source,
+                          copyFrom?.revision ?? revision,
+                        ),
+                    )?.hash;
+                    if (hash && !tableSha256) {
+                      e.currentTarget.value = e.currentTarget.defaultValue;
+                      setError(t("science.pending", { path: p.source.path }));
+                      return;
+                    }
+                    update(
+                      {
+                        anchorSha256: hash || undefined,
+                        tableSha256: hash ? tableSha256 : undefined,
+                      },
+                      e.currentTarget,
+                    );
                   }}
                 />
               )}
@@ -663,6 +735,8 @@ export default function ScientificWorkbench({
                   seen={seen}
                   cwd={cwd}
                   board={copyFrom?.id ?? id}
+                  revision={copyFrom?.revision ?? revision}
+                  onTableRead={onTableRead}
                   panel={p}
                   hub={hub}
                 />

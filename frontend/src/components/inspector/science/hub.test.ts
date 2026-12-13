@@ -47,5 +47,27 @@ it("pauses a changed reference and clears status when a panel leaves", () => {
   hub.select("msa", 1);
   hub.report("msa", "mapped");
   expect(status).toHaveBeenLastCalledWith("msa", "stale");
-  expect(table).toHaveBeenCalledOnce();
+  expect(table).toHaveBeenCalledTimes(2);
+  expect(table).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "clear", keys: [] }));
+});
+
+it("replays only a current selection and clears changed bindings without echo", () => {
+  const hub = new CoordinateHub(vi.fn()),
+    receive = vi.fn();
+  hub.bind("a", vi.fn(), "same");
+  const off = hub.bind("b", receive, "same");
+  hub.select("a", 42);
+  off();
+  const restored = vi.fn();
+  hub.bind("b", restored, "same");
+  expect(restored).toHaveBeenCalledWith(expect.objectContaining({ keys: [42], intent: "select" }));
+  hub.report("a", "stale");
+  expect(restored).toHaveBeenLastCalledWith(expect.objectContaining({ keys: [], intent: "clear" }));
+  hub.report("a", "mapped");
+  const other = vi.fn();
+  hub.bind("c", other, "same");
+  expect(other).not.toHaveBeenCalled();
+  hub.select("a", 1);
+  hub.bind("wrong", vi.fn(), "other");
+  expect(other).toHaveBeenLastCalledWith(expect.objectContaining({ intent: "clear" }));
 });

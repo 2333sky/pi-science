@@ -25,6 +25,7 @@ export const panelSchema = z
     viewerId: z.string(),
     settingsVersion: z.literal(1),
     anchorSha256: hash.optional(),
+    tableSha256: hash.optional(),
     column: z.string().min(1).max(128).optional(),
     density: source.optional(),
     mapping: source.optional(),
@@ -36,6 +37,7 @@ export const panelSchema = z
     return (
       !!kind &&
       p.viewerId === "science." + kind &&
+      (!p.tableSha256 || !!p.anchorSha256) &&
       (!p.anchorSha256 || (kind === "table" && !!p.column)) &&
       (!p.column || kind === "table") &&
       (!p.density || (kind === "molecule" && /\.(ccp4|map|mrc)$/i.test(p.density.path))) &&

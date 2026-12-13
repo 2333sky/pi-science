@@ -3,6 +3,8 @@
   "science.unverified": "未验证",
   "science.changed": "文件已变更或尚未加载。请重新加载后再保存。",
   "science.pending": "请打开面板，等待 {{path}} 加载完毕后再保存。如果文件超过上限，请移除该文件。",
+  "science.tooLargeToSave": "{{path}} 超过预览上限。请移除该文件或换用较小的文件后再保存。",
+  "science.manual": "手动关联。请确认参考序列与当前表格内容对应。",
   "science.large": "文件超过此视图的内存上限。",
   "science.copy": "保留锁定版本并复制草稿",
   "science.keep": "保留草稿",

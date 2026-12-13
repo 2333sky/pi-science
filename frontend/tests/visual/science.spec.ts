@@ -178,10 +178,21 @@ test("SeqLoom worker, linked table and Mol* survive layout changes", async ({ pa
       },
     ]),
   );
+  expect(
+    payload.spec.panels.find((p: { viewerId: string }) => p.viewerId === "science.table")
+      .tableSha256,
+  ).toBe(hash(files["positions.csv"]!));
   await expect(dividers).toHaveCount(0);
   finishSave();
   await expect(board.getByText(/File changed/)).toBeVisible();
   await expect(dividers).toHaveCount(2);
+  files["positions.csv"] = "pos,label\n1,replaced\n";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await board.getByRole("button", { name: /Stale.*Reload/ }).click();
+  await expect(anchor).toHaveValue("");
+  await expect(board.getByText("Unverified", { exact: true })).toBeVisible();
+  await board.getByRole("button", { name: /replaced/ }).click();
+  await expect(board.getByText("Linked", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   expect(await canvas!.evaluate((e) => e.isConnected)).toBe(true);
   // Open five more structures. The original remains in the flat pool, and

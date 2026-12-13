@@ -3,6 +3,8 @@
   "science.unverified": "Unverified",
   "science.changed": "File changed or not loaded. Reload inputs before saving.",
   "science.pending": "Open the panel and wait for this file to load before saving. Remove it if it exceeds the limit. File {{path}}",
+  "science.tooLargeToSave": "{{path}} exceeds the preview limit. Remove it or provide a smaller file before saving.",
+  "science.manual": "Manual match. Confirm the reference for these exact table contents.",
   "science.large": "File exceeds this viewer’s memory limit.",
   "science.copy": "Copy draft with pinned inputs",
   "science.keep": "Keep draft",

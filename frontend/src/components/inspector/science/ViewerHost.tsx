@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { viewerInput, type ScienceKind } from "@pi-science/contracts/viewers";
+import { inputKind, viewerInput, type ScienceKind } from "@pi-science/contracts/viewers";
 import type { CoordinateHub } from "./hub";
 import { ErrorBoundary } from "../../ErrorBoundary";
-import { readBytes, SizeLimit, type Observe } from "./data";
+import { suppliedTooLarge, readBytes, SizeLimit, type Observe } from "./data";
 import { WebGLSlot } from "./WebGLSlot";
 export interface ViewerProps {
   filename: string;
@@ -45,7 +45,8 @@ export function ViewerHost({ kind, ...props }: ViewerProps & { kind: ScienceKind
   const { View, webgl } = registry[kind];
   const { t } = useTranslation();
   const { url, observe } = props;
-  const supplied = load === "text" ? props.text != null : props.bytes != null;
+  const provided = load === "bytes" ? props.bytes : props.text;
+  const supplied = provided != null;
   const [data, setData] = useState<{
     url: string;
     bytes?: ArrayBuffer;
@@ -77,6 +78,8 @@ export function ViewerHost({ kind, ...props }: ViewerProps & { kind: ScienceKind
   const text = props.text ?? current?.text;
   const bytes = props.bytes ?? current?.bytes;
   const loading = <div className="p-3 text-xs text-muted">{t("filePreview.loading")}</div>;
+  if (suppliedTooLarge(provided, inputKind(kind)))
+    return <div role="alert">{t("science.large")}</div>;
   if (!supplied && current?.failed)
     return <div role="alert">{t(current.large ? "science.large" : "science.failed")}</div>;
   if ((load === "bytes" && !bytes) || (load === "text" && text == null)) return loading;

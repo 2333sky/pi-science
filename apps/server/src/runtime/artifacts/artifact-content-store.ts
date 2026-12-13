@@ -203,16 +203,8 @@ export async function resolveArtifactContent(
   // hash from becoming a filesystem path even after validation.
   const path = normalizeArtifactPath(manifest.path ?? "");
 
-  return resolveSnapshot(workspace, path, sha256);
-}
-
-/** Caller must establish project and path membership before reading a private snapshot. */
-export async function resolveSnapshot(workspace: string, path: string, sha256: string) {
-  if (!SHA256_RE.test(sha256)) throw new Error("Invalid hash");
-  normalizeArtifactPath(path);
-  const snapshotDirectory = join(metadataRoot(workspace), "artifact-content");
   try {
-    return await verifiedFile(join(snapshotDirectory, sha256), path, sha256, true);
+    return await resolveSnapshot(workspace, path, manifest.sha256!.toLowerCase());
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -228,4 +220,16 @@ export async function resolveSnapshot(workspace: string, path: string, sha256: s
   }
   const current = await resolveWorkspaceFile(workspace, path);
   return verifiedFile(current, path, sha256, false);
+}
+
+/** Private snapshots have no mutable workspace fallback. Only use authorized records. */
+export async function resolveSnapshot(workspace: string, path: string, sha256: string) {
+  if (!SHA256_RE.test(sha256)) throw new Error("Invalid hash");
+  const root = metadataRoot(workspace);
+  const directory = join(root, "artifact-content");
+  for (const dir of [root, directory]) {
+    if (!(await lstat(dir)).isDirectory()) throw new Error("Invalid snapshot directory");
+  }
+  const filename = Buffer.from(sha256, "hex").toString("hex");
+  return verifiedFile(join(directory, filename), normalizeArtifactPath(path), sha256, true);
 }

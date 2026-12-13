@@ -1,8 +1,9 @@
+import { inputLimitMiB as limits } from "@pi-science/contracts/viewers";
 import { request } from "@/lib/client/http";
 import { previewUrl } from "@/lib/files";
 import type { Panel } from "@pi-science/contracts/workbench";
 
-export function sourceUrl(cwd: string, id: string, source: Panel["source"]) {
+export function sourceUrl(cwd: string, id: string, source: Panel["source"], revision?: number) {
   if (source.binding === "snapshot")
     return (
       "/api/workbenches/" +
@@ -10,14 +11,28 @@ export function sourceUrl(cwd: string, id: string, source: Panel["source"]) {
       "/content/" +
       source.sha256 +
       "?" +
-      new URLSearchParams({ cwd, path: source.path })
+      new URLSearchParams({
+        cwd,
+        path: source.path,
+        ...(revision ? { revision: String(revision) } : {}),
+      })
     );
   return previewUrl(source.path, "workspace", cwd, source.sha256);
 }
-export type Observe = (url: string, hash: string, etag: string | null) => void;
+export type Observe = (url: string, hash: string, etag: string | null, size: number) => void;
 export class SizeLimit extends Error {}
 const MiB = 1024 * 1024;
-const limits = { msa: 128, density: 96, mapping: 16, text: 32, bytes: 64 };
+export function suppliedTooLarge(
+  value: string | ArrayBuffer | null | undefined,
+  kind: keyof typeof limits,
+) {
+  const limit = limits[kind] * MiB;
+  if (value == null) return false;
+  if (typeof value !== "string") return value.byteLength > limit;
+  if (value.length > limit) return true;
+  if (value.length <= limit / 3) return false;
+  return new Blob([value]).size > limit;
+}
 let active = 0;
 const pending = new Set<() => void>();
 
@@ -82,7 +97,7 @@ export async function readBytes(
         n.toString(16).padStart(2, "0"),
       ).join("");
       signal.throwIfAborted();
-      observe(url, hash, response.headers.get("etag"));
+      observe(url, hash, response.headers.get("etag"), size);
     }
     return buffer;
   } finally {

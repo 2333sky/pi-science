@@ -49,3 +49,9 @@ export const viewerInput: Record<ScienceKind, "bytes" | "text" | "url"> = {
 export function isScienceKind(kind: string): kind is ScienceKind {
   return Object.hasOwn(viewers, kind);
 }
+
+export const inputLimitMiB = { msa: 128, density: 96, mapping: 16, text: 32, bytes: 64 } as const;
+export function inputKind(kind: ScienceKind) {
+  const load = viewerInput[kind];
+  return load === "url" ? "msa" : load;
+}

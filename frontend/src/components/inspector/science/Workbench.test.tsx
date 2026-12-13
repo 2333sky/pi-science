@@ -3,6 +3,7 @@ import { act, render, waitFor, cleanup, fireEvent } from "@testing-library/react
 import { afterEach, it, vi, expect } from "vitest";
 import { inspectorTabId, useUiStore } from "@/lib/ui/store";
 import ScientificWorkbench from "./Workbench";
+import { boundedCapture } from "./WebGLSlot";
 import { ViewerHost } from "./ViewerHost";
 import { apiRequest } from "@/lib/client/api";
 import { request } from "@/lib/client/http";
@@ -79,4 +80,30 @@ it("refreshes clean boards on focus and protects drafts from remote revisions", 
   await view.findByRole("alert");
   expect(view.getByDisplayValue("draft")).toBeTruthy();
   api.mockReset();
+});
+
+it("releases a slot even if a frame capture fails or never completes", async () => {
+  vi.useFakeTimers();
+  try {
+    const stalled = boundedCapture(new Promise<string>(() => {}));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await stalled).toBe("");
+    expect(await boundedCapture(Promise.reject(new Error("GPU")))).toBe("");
+    expect(await boundedCapture(Promise.resolve("next"))).toBe("next");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("rejects oversized supplied text without a request", () => {
+  vi.mocked(request).mockClear();
+  const view = render(
+    <ViewerHost
+      kind="table"
+      text={"a".repeat(32 * 1024 * 1024 + 1)}
+      filename="demo.csv"
+      url="/unused"
+    />,
+  );
+  expect(view.getByRole("alert")).toBeTruthy();
+  expect(request).not.toHaveBeenCalled();
 });

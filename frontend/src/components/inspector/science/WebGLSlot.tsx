@@ -11,6 +11,21 @@ interface Lease {
   suspend: () => Promise<void>;
 }
 export const LeaseContext = createContext<Lease | null>(null);
+export async function boundedCapture(capture: Promise<string>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      capture,
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve(""), 1000);
+      }),
+    ]);
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const active = new Set<Lease>();
 let queue = Promise.resolve();
 export function WebGLSlot({ children }: { children: ReactNode }) {
@@ -25,7 +40,7 @@ export function WebGLSlot({ children }: { children: ReactNode }) {
       try {
         lease.camera = lease.handle?.viewer?.plugin.canvas3d?.camera.getSnapshot();
         frame = lease.handle
-          ? await lease.handle.captureImage()
+          ? await boundedCapture(lease.handle.captureImage())
           : (root.current?.querySelector("canvas")?.toDataURL() ?? "");
       } catch {
         /* A lost canvas still needs to release its slot. */
@@ -38,18 +53,26 @@ export function WebGLSlot({ children }: { children: ReactNode }) {
     },
   }));
   const activate = useCallback(() => {
-    queue = queue.then(async () => {
-      if (!lease.visible() || active.has(lease)) return;
-      if (active.size >= 3) {
-        const oldest = [...active].find((slot) => !slot.visible()) ?? active.values().next().value!;
-        await oldest.suspend();
-        active.delete(oldest);
-      }
-      if (lease.visible()) {
-        active.add(lease);
-        setState("active");
-      }
-    });
+    queue = queue
+      .catch(() => {
+        /* A failed disposal must not block other slots. */
+      })
+      .then(async () => {
+        if (!lease.visible() || active.has(lease)) return;
+        if (active.size >= 3) {
+          const oldest =
+            [...active].find((slot) => !slot.visible()) ?? active.values().next().value!;
+          try {
+            await oldest.suspend();
+          } finally {
+            active.delete(oldest);
+          }
+        }
+        if (lease.visible()) {
+          active.add(lease);
+          setState("active");
+        }
+      });
   }, [lease]);
   useEffect(() => {
     let visible = false;

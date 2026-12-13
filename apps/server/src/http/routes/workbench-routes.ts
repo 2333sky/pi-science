@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { verifyWorkbench } from "../../runtime/agent/workbench-grant.js";
 import { AgentSessionRegistry } from "../../runtime/agent/agent-session-registry.js";
 import type { ConversationEventHub } from "../../runtime/events/conversation-event-hub.js";
-import { viewers } from "@pi-science/contracts/viewers";
+import { viewers, inputKind, inputLimitMiB, type ScienceKind } from "@pi-science/contracts/viewers";
 import { command, compileWorkbench } from "./workbench-compiler.js";
 import type { FastifyReply, FastifyInstance } from "fastify";
 import {
@@ -26,10 +26,13 @@ import { serveBytes } from "./byte-range.js";
 
 type Row = { id: string; revision: number; spec_json: string };
 function decode(row: Row) {
+  const spec = workbenchSchema.parse(JSON.parse(row.spec_json));
+  // Older boards did not record which table bytes the user confirmed.
+  for (const panel of spec.panels) if (!panel.tableSha256) delete panel.anchorSha256;
   return {
     id: row.id,
     revision: row.revision,
-    spec: workbenchSchema.parse(JSON.parse(row.spec_json)),
+    spec,
   };
 }
 function sources(row: Row) {
@@ -39,6 +42,7 @@ function sources(row: Row) {
     ...(p.density ? [p.density] : []),
   ]);
 }
+class InputTooLarge extends Error {}
 class InputPending extends Error {}
 class InputChanged extends Error {}
 type SaveOptions = Pick<ReturnType<typeof saveSchema.parse>, "observed" | "copyFrom">;
@@ -47,16 +51,14 @@ async function pin(
   source: Panel["source"],
   authorized: Panel["source"][],
   expected?: string,
-  interactive = false,
+  kind?: keyof typeof inputLimitMiB,
 ): Promise<void> {
   if (source.binding === "snapshot") {
-    if (
-      !authorized.some(
-        (s) => s.binding === "snapshot" && s.path === source.path && s.sha256 === source.sha256,
-      )
-    )
-      throw new Error("Unknown snapshot");
-    const snapshot = await resolveSnapshot(cwd, source.path, source.sha256!);
+    const member = authorized.find(
+      (s) => s.binding === "snapshot" && s.path === source.path && s.sha256 === source.sha256,
+    );
+    if (!member) throw new Error("Unknown snapshot");
+    const snapshot = await resolveSnapshot(cwd, member.path, member.sha256!);
     await snapshot.handle.close();
     return;
   }
@@ -73,9 +75,12 @@ async function pin(
     source.binding = "live-unpinned";
     return;
   }
-  if (interactive && !expected) throw new InputPending(source.path);
+  if (kind && !expected) {
+    if (info.size > inputLimitMiB[kind] * 1024 * 1024) throw new InputTooLarge(source.path);
+    throw new InputPending(source.path);
+  }
   source.sha256 = await sha256File(file);
-  if (interactive && expected !== source.sha256) throw new InputChanged();
+  if (kind && expected !== source.sha256) throw new InputChanged();
   await persistArtifactFile(cwd, file, source.sha256);
   source.binding = "snapshot";
 }
@@ -113,24 +118,32 @@ export function registerWorkbenchRoutes(
     const row = await get(projectId, request.params.id);
     return row ? decode(row) : reply.code(404).send();
   });
-  app.get<{ Params: { id: string; hash: string }; Querystring: { path: string } }>(
-    base + "/:id/content/:hash",
-    async (request, reply) => {
-      const { cwd, projectId } = await project(request.query);
-      const row = await get(projectId, request.params.id);
-      const source =
-        row &&
-        sources(row).find(
-          (s) =>
-            s.binding === "snapshot" &&
-            s.sha256 === request.params.hash &&
-            s.path === request.query.path,
-        );
-      if (!source) return reply.code(404).send();
-      const file = await resolveSnapshot(cwd, source.path, request.params.hash);
-      return serveBytes(file.handle, reply, "application/octet-stream", request.params.hash);
-    },
-  );
+  app.get<{
+    Params: { id: string; hash: string };
+    Querystring: { path: string; revision?: string };
+  }>(base + "/:id/content/:hash", async (request, reply) => {
+    const { cwd, projectId } = await project(request.query);
+    const { path, revision } = request.query;
+    if (
+      typeof path !== "string" ||
+      (revision !== undefined &&
+        (!/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))))
+    )
+      return reply.code(400).send();
+    const source = await db.get<{ path: string; sha256: string }>(
+      "SELECT i.path,i.sha256 FROM workbench_snapshot_inputs i JOIN scientific_workbenches b ON b.project_id=i.project_id AND b.id=i.board_id WHERE i.project_id=? AND i.board_id=? AND i.revision=COALESCE(?,b.revision) AND i.path=? AND i.sha256=?",
+      [
+        projectId,
+        request.params.id,
+        revision === undefined ? null : Number(revision),
+        path,
+        request.params.hash,
+      ],
+    );
+    if (!source) return reply.code(404).send();
+    const file = await resolveSnapshot(cwd, source.path, source.sha256);
+    return serveBytes(file.handle, reply, "application/octet-stream", request.params.hash);
+  });
   app.delete<{ Params: { id: string }; Querystring: { revision: string } }>(
     base + "/:id",
     async (request, reply) => {
@@ -248,10 +261,19 @@ export function registerWorkbenchRoutes(
       try {
         for (const p of spec.panels) {
           const seen = options?.observed[p.id];
-          await pin(cwd, p.source, authorized, seen?.source, !!options);
-          if (p.density) await pin(cwd, p.density, authorized, seen?.density, !!options);
+          await pin(
+            cwd,
+            p.source,
+            authorized,
+            seen?.source,
+            options ? inputKind(p.viewerId.slice(8) as ScienceKind) : undefined,
+          );
+          if (p.anchorSha256 && (!p.tableSha256 || p.tableSha256 !== p.source.sha256))
+            throw new InputChanged();
+          if (p.density)
+            await pin(cwd, p.density, authorized, seen?.density, options ? "density" : undefined);
           if (p.mapping) {
-            await pin(cwd, p.mapping, authorized, seen?.mapping, !!options);
+            await pin(cwd, p.mapping, authorized, seen?.mapping, options ? "mapping" : undefined);
             if (p.mapping.binding === "artifact") {
               const file = await resolveArtifactContent(cwd, p.mapping.path, p.mapping.sha256!);
               try {
@@ -267,6 +289,8 @@ export function registerWorkbenchRoutes(
           }
         }
       } catch (error) {
+        if (error instanceof InputTooLarge)
+          return reply.code(422).send({ error: "input_too_large", path: error.message });
         if (error instanceof InputPending)
           return reply.code(422).send({ error: "input_pending", path: error.message });
         if (error instanceof InputChanged) return reply.code(409).send({ error: "input_changed" });

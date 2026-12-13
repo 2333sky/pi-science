@@ -3,6 +3,7 @@ import { OrderedSet, SortedArray } from "molstar/lib/mol-data/int";
 import type { MolstarViewerHandle } from "@/lib/viewers/molstar";
 import { residueMapSchema } from "@pi-science/contracts/workbench";
 import type { CoordinateHub } from "./hub";
+import { residueIndex } from "./residueIndex";
 import { readBytes, type Observe } from "./data";
 
 export async function linkStructure(
@@ -26,15 +27,9 @@ export async function linkStructure(
   const structure = plugin.managers.structure.hierarchy.current.structures[0]?.cell.obj?.data;
   if (!structure) return hub.report(id, "unmapped");
   const key = (chain: string, n: number, ins: string) => JSON.stringify([chain, n, ins.trim()]);
-  const refs = new Map<number, string[]>(),
-    locals = new Map<string, number[]>();
-  for (const { ref, local } of mapping.entries) {
-    const k = key(local.chain, local.authSeq, local.insCode);
-    if (!refs.has(ref)) refs.set(ref, []);
-    if (!locals.has(k)) locals.set(k, []);
-    refs.get(ref)!.push(k);
-    locals.get(k)!.push(ref);
-  }
+  const { refs, locals, unique } = residueIndex(
+    mapping.entries.map(({ ref, local }) => [ref, key(local.chain, local.authSeq, local.insCode)]),
+  );
   const loc = StructureElement.Location.create(structure);
   const residueKey = (unit: Unit, index: number) => {
     loc.unit = unit;
@@ -75,7 +70,7 @@ export async function linkStructure(
     const k = residueKey(first.unit, OrderedSet.start(first.indices));
     const matches = locals.get(k);
     if (!matches) return hub.report(id, "unmapped");
-    if (matches.length !== 1 || duplicates.has(k)) return hub.report(id, "ambiguous");
+    if (!unique(matches[0]!, k) || duplicates.has(k)) return hub.report(id, "ambiguous");
     hub.select(id, matches[0]!);
   });
   const off = hub.bind(
@@ -87,7 +82,7 @@ export async function linkStructure(
       const keys = refs.get(Number(event.keys[0]));
       if (!keys) return hub.report(id, "unmapped");
       const k = keys[0]!;
-      if (keys.length !== 1 || event.keys.length !== 1 || duplicates.has(k))
+      if (!unique(Number(event.keys[0]), k) || event.keys.length !== 1 || duplicates.has(k))
         return hub.report(id, "ambiguous");
       const group = byKey.get(k);
       if (!group) return hub.report(id, "unmapped");

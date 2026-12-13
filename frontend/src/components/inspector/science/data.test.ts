@@ -1,6 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { request } from "@/lib/client/http";
-import { readBytes, SizeLimit, checkDensity } from "./data";
+import { sourceUrl, readBytes, SizeLimit, checkDensity } from "./data";
 vi.mock("@/lib/client/http", () => ({ request: vi.fn() }));
 it("rejects oversized declarations, streams and decoded grids", async () => {
   const fetch = vi.mocked(request);
@@ -43,4 +43,18 @@ it("limits concurrent reads and cancels queued work", async () => {
   release();
   await Promise.all(pair);
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("scopes private content to the draft revision, including encoded paths", () => {
+  const url = new URL(
+    sourceUrl(
+      "/project",
+      "board",
+      { binding: "snapshot", path: "data/a & b.csv", sha256: "a".repeat(64) },
+      3,
+    ),
+    "https://localhost",
+  );
+  expect(url.searchParams.get("revision")).toBe("3");
+  expect(url.searchParams.get("path")).toBe("data/a & b.csv");
 });

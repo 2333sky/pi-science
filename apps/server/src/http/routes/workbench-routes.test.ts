@@ -111,6 +111,35 @@ it("pins project bytes across restart, serializes retries and guards revisions a
       ).body,
     ).toBe("density");
     const save = (body: object) => app.inject({ method: "POST", url: base + query, payload: body });
+    const csv = "pos,label\n1,example\n";
+    await writeFile(join(cwd, "scores.csv"), csv);
+    const tableId = randomUUID();
+    const tableSave = (tableSha256?: string) =>
+      save({
+        ...payload,
+        id: tableId,
+        request_id: randomUUID(),
+        observed: { [panelId]: { source: digest(csv) } },
+        spec: {
+          ...payload.spec,
+          panels: [
+            {
+              ...payload.spec.panels[0],
+              source: { path: "scores.csv" },
+              viewerId: "science.table",
+              column: "pos",
+              anchorSha256: digest("reference"),
+              tableSha256,
+            },
+          ],
+        },
+      });
+    expect((await tableSave()).statusCode).toBe(409);
+    expect((await tableSave(digest("old file"))).statusCode).toBe(409);
+    expect((await tableSave(digest(csv))).statusCode).toBe(200);
+    expect((await app.inject(base + "/" + tableId + query)).json().spec.panels[0].tableSha256).toBe(
+      digest(csv),
+    );
     await writeFile(join(cwd, "map.json"), "new mapping");
     for (const role of ["mapping", "density"]) {
       const result = await save({
@@ -170,6 +199,15 @@ it("pins project bytes across restart, serializes retries and guards revisions a
       expect((await update()).statusCode).toBe(422);
     }
     source.path = path;
+    await truncate(join(cwd, path), 150 * 1024 * 1024);
+    const oversized = await save({
+      ...payload,
+      observed: {},
+      request_id: randomUUID(),
+      expected_revision: 1,
+    });
+    expect(oversized.statusCode).toBe(422);
+    expect(oversized.json()).toEqual({ error: "input_too_large", path });
     await truncate(join(cwd, path), 200 * 1024 * 1024 + 1);
     expect((await update()).statusCode).toBe(409);
     payload.observed = {};
@@ -179,6 +217,10 @@ it("pins project bytes across restart, serializes retries and guards revisions a
       "live-unpinned",
     );
     await rm(join(cwd, path));
+    expect((await app.inject(content + path)).statusCode).toBe(404);
+    expect((await app.inject(content + path + "&revision=1")).body).toBe("abcdefgh");
+    expect((await app.inject(content + path + "&revision=2")).statusCode).toBe(404);
+    expect((await app.inject(content + "other&revision=1")).statusCode).toBe(404);
     const copy = {
       ...payload,
       id: randomUUID(),
@@ -200,6 +242,10 @@ it("pins project bytes across restart, serializes retries and guards revisions a
         })
       ).statusCode,
     ).toBe(422);
+    expect(
+      (await app.inject({ method: "DELETE", url: url + query + "&revision=2" })).statusCode,
+    ).toBe(204);
+    expect((await app.inject(content + path + "&revision=1")).statusCode).toBe(404);
   } finally {
     await app.close();
     await db.close();
