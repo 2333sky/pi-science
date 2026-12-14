@@ -124,6 +124,7 @@ export function inspectorTabId(data: Inspector): string {
     case "pdf":
       return JSON.stringify([data.variant, data.path ?? data.filename ?? ""]);
     case "artifact":
+      if (data.inlineTable) return JSON.stringify([data.variant, "table", data.activeVersion]);
       return JSON.stringify([data.variant, data.filename]);
     case "notebook":
       return JSON.stringify([data.variant, data.notebookId]);

@@ -33,6 +33,8 @@ export interface CitationReferenceDetail {
 }
 
 export interface ReferenceOptions {
+  /** Existing body numbering for this exact Markdown revision. */
+  numbering?: CitationNumbering;
   /** Heading for the list. Defaults to `References`. */
   heading?: string;
   details?: ReadonlyMap<number, CitationReferenceDetail>;
@@ -183,7 +185,7 @@ function withinReferenceList(at: number, sections: ReferenceSection[]): boolean 
  *  answer wrote keeps its authors, title and year, and a section printed after
  *  the list survives. */
 export function withReferences(markdown: string, options: ReferenceOptions = {}): string {
-  const numbering = numberCitations(markdown);
+  const numbering = options.numbering ?? numberCitations(markdown);
   if (!numbering.sources.length) return markdown;
   const sections = referenceSections(markdown);
   const insertions = scanCitations(markdown).flatMap((occurrence) => {

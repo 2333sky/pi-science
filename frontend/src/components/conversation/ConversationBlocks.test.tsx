@@ -153,7 +153,7 @@ describe("turn-level conversation rendering", () => {
   it("renders artifacts after the final answer", () => {
     render(<>{renderBlocks([user("u1"), agent("a1", "final answer"), { kind: "artifact-summary", id: "turn-artifacts-t1", turnId: "t1", assistantMessageId: "a1", artifacts: [{ path: "work/plot.png", kind: "image", mime: "image/png", size: 10 }] }], codeRunner)}</>);
     expect(screen.getByText("final answer")).toBeInTheDocument();
-    expect(screen.getByLabelText(/generated/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /generated/i })).toBeInTheDocument();
   });
 });
 
@@ -206,8 +206,29 @@ describe("message quoting", () => {
     selectRange(output, 0, output, 2);
     expect(selectedTextWithin(frame)).toBeNull();
 
-    const code = container.querySelector("code")!.firstChild!;
-    selectRange(code, 0, code, 9);
+    const code = container.querySelector("code")!;
+    selectRange(code, 0, code, code.childNodes.length);
     expect(selectedTextWithin(frame)).toBe("print(42)");
   });
+});
+
+it("combines late artifact summaries only within their owning turn", () => {
+  const summary = (turnId: string, start: number) => ({
+    kind: "artifact-summary" as const, id: turnId + start, turnId, assistantMessageId: turnId,
+    artifacts: Array.from({ length: 25 }, (_, i) => ({
+      path: `result-${start + i}.pdf`, kind: "file", mime: "application/pdf", size: 1,
+    })),
+  });
+  render(<>{renderBlocks([
+    user("one"), { ...agent("first", "First"), turnId: "first" }, summary("first", 0),
+    user("two"), { ...agent("second", "Second"), turnId: "second" }, summary("second", 0),
+    summary("first", 25),
+  ], codeRunner)}</>);
+  const all = screen.getByRole("button", { name: "GENERATED · 50" });
+  expect(screen.getByRole("button", { name: "GENERATED · 25" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByLabelText(/result-49/)).toBeNull();
+  fireEvent.click(all);
+  expect(screen.getByLabelText(/result-49/)).toBeVisible();
+  fireEvent.click(all);
+  expect(screen.queryByLabelText(/result-49/)).toBeNull();
 });

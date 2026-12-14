@@ -24,23 +24,27 @@ function originalOffset(source: string, displayOffset: number) {
   return offset;
 }
 
+export function highlightSource(code: string, language?: string) {
+  const display = code.replace(/\r\n?/g, "\n");
+  if (shouldSkipHighlight(code)) return { display, skipReason: "size" };
+  if (!language && shouldSkipAutoDetect(code)) return { display, skipReason: "noLanguage" };
+  try {
+    if (!language) return { display, html: hljs.highlightAuto(display).value };
+    if (language !== "plaintext" && hljs.getLanguage(language)) {
+      return { display, html: hljs.highlight(display, { language }).value };
+    }
+  } catch {
+    // A failed grammar still leaves the source available as plain text.
+  }
+  return { display };
+}
+
 /** Read-only code with a line-number gutter. Scrolls horizontally without wrapping. */
 export function CodeViewer({ code, language, startLine = 1, className, fontSize = 12.5 }: Props) {
   const { t } = useTranslation();
   const codeRef = useRef<HTMLElement>(null);
   const { display, skipReason, html } = useMemo(() => {
-    const display = code.replace(/\r\n?/g, "\n");
-    if (shouldSkipHighlight(code)) return { display, skipReason: "size" };
-    if (!language && shouldSkipAutoDetect(code)) return { display, skipReason: "noLanguage" };
-    try {
-      if (!language) return { display, html: hljs.highlightAuto(display).value };
-      if (language !== "plaintext" && hljs.getLanguage(language)) {
-        return { display, html: hljs.highlight(display, { language }).value };
-      }
-    } catch {
-      // A failed grammar still leaves the source available as plain text.
-    }
-    return { display };
+    return highlightSource(code, language);
   }, [code, language]);
 
   const gutter = useMemo(() => {

@@ -317,9 +317,16 @@
   --space-section: 1.25rem;
   --space-page: 1.5rem;
   /* Structure geometry. */
-  --conversation-content-width: clamp(748px, 52vw, 1100px);
+  --conversation-content-width: 780px;
+  --conversation-rich-width: 1080px;
+  --conversation-body-size: calc(1rem * var(--_dynamic-type-body, 1));
+  --conversation-caption-size: calc(0.8125rem * var(--_dynamic-type-footnote, 1));
+  --conversation-paragraph-gap: 0.875rem;
+  --conversation-block-gap: 1.5rem;
+  --conversation-section-gap: 2rem;
+  --conversation-turn-gap: 2.5rem;
   --conversation-composer-width: var(--conversation-content-width);
-  --user-message-width: clamp(525px, 38vw, 800px);
+  --user-message-width: 640px;
   --composer-fade-height: 36px;
   --send-button-size: 34px;
   --new-session-height: 38px;
@@ -847,4 +854,52 @@
     width: 44px;
     height: 44px;
   }
+}
+
+/* Virtuoso measures the full slot, including the space between turns. */
+.conversation-slot {
+  container-type: inline-size;
+  padding-bottom: var(--conversation-turn-gap);
+}
+.conversation-slot > * {
+  max-width: var(--conversation-content-width);
+  margin-inline: auto;
+}
+.conversation-prose {
+  font-size: var(--conversation-body-size);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.conversation-prose .katex-display {
+  max-width: 100%;
+  overflow: auto;
+  padding-bottom: .25em;
+}
+.conversation-prose > :is(.conversation-code, .research-table, :has(> .conversation-code), p:has(> img:only-child), .katex-display, p:has(> .katex-display)) {
+  margin-block: var(--conversation-block-gap);
+}
+@container (width > 780px) {
+  .conversation-slot .conversation-prose > :is(p:has(> img:only-child), .katex-display, p:has(> .katex-display)) {
+    margin-inline: calc((var(--conversation-content-width) - min(100cqi, var(--conversation-rich-width))) / 2);
+  }
+}
+.conversation-prose img { margin-inline: auto; object-fit: contain; }
+.turn-footer {
+  container-type: inline-size;
+  font-size: var(--conversation-caption-size);
+}
+.turn-resource-panel {
+  max-height: min(45dvh, 24rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .25rem;
+}
+@container (width < 408px) {
+  .turn-preview > :nth-child(n+3) { display: none; }
+}
+@container (width < 272px) {
+  .turn-preview > :nth-child(n+2) { display: none; }
+}
+@media (pointer: coarse) {
+  .turn-footer > div > button, .turn-footer button.h-6 { min-height: 2.5rem; }
 }

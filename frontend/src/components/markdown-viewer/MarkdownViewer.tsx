@@ -13,9 +13,11 @@ import { fenceLanguage, runnableLanguage } from "@/lib/conversation";
 import { notebookRuntime, type CellResult } from "@/lib/notebook";
 import { RunnableCodeBlock } from "../conversation/RunnableCodeBlock";
 import { CodeViewer } from "../code-viewer/CodeViewer";
+import { ResearchTable } from "./ResearchTable";
 import { CodeBlockFrame } from "./CodeBlockFrame";
 import { normalizeArtifactPath, pinnedFileInspector } from "@/lib/artifacts";
 import type { PublishedReference } from "@/lib/artifacts/artifact-versions";
+import { previewUrl } from "@/lib/files";
 import { resolveMarkdownResource, type MarkdownResourceContext } from "@/lib/files/markdown-resources";
 import { useUiStore } from "@/lib/ui";
 import {
@@ -56,23 +58,23 @@ const MemoizedMarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownR
 
 const STYLES: Record<Variant, Record<string, string>> = {
   chat: {
-    root: "text-[15px] leading-[1.65] text-text",
-    p: "my-2 first:mt-0 last:mb-0",
+    root: "conversation-prose text-text",
+    p: "my-[var(--conversation-paragraph-gap)] first:mt-0 last:mb-0",
     a: "text-link underline underline-offset-2 [overflow-wrap:anywhere]",
     code: "rounded bg-surface-selected px-1 py-0.5 font-mono text-[13px] text-text [overflow-wrap:anywhere]",
     pre: "overflow-x-auto p-3 font-mono text-[13px] leading-5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-text",
     ul: "my-2 ml-5 list-disc space-y-1",
     ol: "my-2 ml-5 list-decimal space-y-1",
-    h1: "mb-3 mt-5 text-2xl font-semibold first:mt-0",
-    h2: "mb-2 mt-5 text-xl font-semibold first:mt-0",
-    h3: "mb-2 mt-4 text-lg font-semibold first:mt-0",
+    h1: "mb-3 mt-[var(--conversation-section-gap)] text-[1.625em] leading-snug font-semibold first:mt-0",
+    h2: "mb-3 mt-[var(--conversation-section-gap)] text-[1.375em] leading-snug font-semibold first:mt-0",
+    h3: "mb-3 mt-[var(--conversation-section-gap)] text-[1.125em] leading-snug font-semibold first:mt-0",
     h4: "mb-1.5 mt-3 text-base font-semibold first:mt-0",
     h5: "mb-1 mt-3 text-sm font-semibold first:mt-0",
     h6: "mb-1 mt-3 text-xs font-semibold uppercase tracking-wide first:mt-0",
     blockquote: "my-2.5 border-l-2 border-accent/45 pl-3.5 text-muted",
     hr: "my-4 border-faint",
     table: "w-full border-collapse text-sm tabular-nums",
-    th: "border-y border-border px-3 py-2 text-left text-ui-caption font-semibold text-text",
+    th: "border-y border-border bg-surface-2 px-3 py-2 text-left text-ui-caption font-semibold text-text",
     td: "border-b border-faint px-3 py-2",
   },
   inspector: {
@@ -323,7 +325,7 @@ function MathBlock({ children, variant }: { children?: React.ReactNode; variant:
     }
   };
   return (
-    <div className="katex-display group relative my-4 overflow-x-auto overflow-y-hidden pt-7">
+    <div tabIndex={0} className="katex-display group relative my-4 overflow-x-auto overflow-y-hidden pt-7">
       <button
         type="button"
         onClick={() => void copy()}
@@ -564,6 +566,10 @@ export function MarkdownViewer({
           </span>
         );
       }
+      if (resolved.kind === "workspace") {
+        const pin = pinnedReferences?.get(normalizeArtifactPath(resolved.path));
+        if (pin?.sha256) return <ResourceImage src={previewUrl(resolved.path, context.root, context.cwd, pin.sha256)} alt={alt} />;
+      }
       return <ResourceImage src={resolved.url} alt={alt} />;
     },
     a: ({ children, href: rawHref, node }) => {
@@ -649,14 +655,14 @@ export function MarkdownViewer({
     h6: ({ children }) => <h6 className={s.h6}>{children}</h6>,
     blockquote: ({ children }) => <blockquote className={s.blockquote}>{children}</blockquote>,
     hr: () => <hr className={s.hr} />,
-    table: ({ children }) => (
-      <div className={cn("my-4 overflow-x-auto", variant === "chat" && "[&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-surface/70 [&_tbody_tr:last-child_td]:border-b-border")}>
+    table: ({ children }) => variant === "chat" && codeChrome !== false ? <ResearchTable><table className={s.table}>{children}</table></ResearchTable> : (
+      <div className="my-4 overflow-x-auto">
         <table className={s.table}>{children}</table>
       </div>
     ),
     th: ({ children, style }) => <th className={s.th} style={style}>{children}</th>,
-    td: ({ children, style }) => <td className={s.td} style={style}>{children}</td>,
-  }), [closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, runCode, s, sessionId, t, textScale, variant]);
+    td: ({ children, style }) => <td className={cn(s.td, variant === "chat" && /^[+−-]?\d[\d,.]*(?:e[+-]?\d+)?%?$/i.test(reactText(children).trim()) && "text-right")} style={style}>{children}</td>,
+  }), [closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, pinnedReferences, runCode, s, sessionId, t, textScale, variant]);
   return (
     <div className={cn(s.root, className)} style={variant === "inspector" ? { fontSize: 15 * textScale } : undefined}>
       <MemoizedMarkdownRenderer value={renderedValue} components={components} renderMode={mode} />

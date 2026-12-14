@@ -40,7 +40,7 @@ export function MessageActions({ text, timestamp, align = "left", quote }: { tex
   const time = timestamp ? formatMessageTime(timestamp, i18n.resolvedLanguage) : "";
 
   return (
-    <div className={cn("flex min-h-6 items-center gap-1.5 text-[10px] text-muted/70", align === "right" && "justify-end")}>
+    <div className={cn("flex min-h-6 items-center gap-1.5 text-xs text-muted", align === "right" && "justify-end")}>
       {quote && <button
         type="button"
         onClick={quoteMessage}

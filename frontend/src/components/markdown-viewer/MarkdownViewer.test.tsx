@@ -422,3 +422,25 @@ describe("MarkdownViewer document structure", () => {
     expect(container.querySelector("code")).toHaveClass("[overflow-wrap:anywhere]");
   });
 });
+
+describe("research content", () => {
+  it("uses the originating turn's immutable image even after the workspace changes", () => {
+    const sha256 = "a".repeat(64);
+    render(<MarkdownViewer codeRunner={{ cwd: "/workspace", sessionId: "s" }}
+      pinnedReferences={new Map([["plot.png", { sha256 }]])}>{"![Spectrum](plot.png)"}</MarkdownViewer>);
+    expect(screen.getByAltText("Spectrum").getAttribute("src")).toContain(`/artifacts/content/${sha256}/serve`);
+  });
+
+  it("copies tabular data without the toolbar and opens the same data in Inspector", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<MarkdownViewer>{"| Species | Value |\n| --- | --- |\n| **A** | -0.45 |"}</MarkdownViewer>);
+    expect(screen.getByText("-0.45")).toHaveClass("text-right");
+    fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
+    const content = "Species\tValue\nA\t-0.45";
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(content));
+    fireEvent.click(screen.getByRole("button", { name: "View TSV in Inspector" }));
+    expect(useUiStore.getState().inspectorData).toMatchObject({ variant: "artifact", versions: [{ content }] });
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+});
