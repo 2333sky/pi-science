@@ -41,14 +41,14 @@ export function ApprovalPreferences() {
   };
   const title = zh ? "新对话默认审批模式" : "Default approval for new conversations";
   return <Section title={zh ? "审批策略" : "Approval policy"}>
-    <SettingsRow label={title} description={zh ? "仅影响之后创建的对话。已有会话和当前草稿的明确选择保持各自的模式。完全访问需在每个会话单独确认。" : "Applies to future conversations. Existing sessions and explicit draft choices keep their own policy. Full access requires confirmation for each conversation."}>
+    <SettingsRow label={title} description={zh ? "草稿中的明确选择优先。完全访问需逐个会话确认。" : "Explicit draft choices take priority. Confirm full access per conversation."}>
       {loading ? <p role="status">{zh ? "加载中…" : "Loading…"}</p> : <SettingsSelectMenu ariaLabel={title} className="settings-row-field" value={mode} variant="settings" disabled={saving} options={[
         { value: "ask", label: zh ? "请求批准" : "Ask for approval" }, { value: "auto", label: zh ? "帮我批准" : "Approve safe actions" },
       ]} onSelect={(next) => void save(next)} />}
     </SettingsRow>
     {error && <p role="alert" className="text-ui-caption text-error-text">{error}</p>}
     <details className="mt-2 text-ui-caption text-muted"><summary className="cursor-pointer text-link">{zh ? "审批切换性能" : "Approval switch performance"}</summary>
-      <p className="my-2">{zh ? "当前服务进程最近 1000 次切换，按方向统计；P95 只计算成功请求。" : "Last 1,000 changes in this server process, grouped by direction. P95 includes successful requests."}</p>
+      <p className="my-2">{zh ? "当前进程最近 1,000 次切换。P95 仅统计成功切换。" : "Last 1,000 switches in this process. P95 counts successful switches."}</p>
       <button type="button" onClick={() => void refreshMetrics()} className="min-h-9 text-link">{zh ? "刷新统计" : "Refresh metrics"}</button>
       {metrics && <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr>{[zh ? "切换" : "Transition", "P95 (ms)", zh ? "次数 / 失败" : "Changes / failures", zh ? "Worker / 内核重置" : "Worker / kernel resets"].map((label) => <th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{metrics.transitions.map((row) => <tr key={row.transition}><td className="p-2">{row.transition}</td><td className="p-2">{row.p95_ms?.toFixed(1) ?? "—"}</td><td className="p-2">{row.count} / {row.failures}</td><td className="p-2">{row.worker_restarts} / {row.kernel_restarts}</td></tr>)}</tbody></table>{metrics.samples === 0 && <p>{zh ? "暂无切换记录" : "No changes recorded"}</p>}</div>}
     </details>

@@ -36,7 +36,17 @@ export function NetworkTab() {
     {error && <p role="alert" className="text-ui-label text-error-text">{error}</p>}
     {!data ? loading ? <p role="status">{t("common.loading")}</p> : null : <>
       <Section title={t("settings.network.rules")}>
-        <p className="mb-3 text-xs leading-5 text-muted">{t("settings.network.scope")}</p>
+        <p className="text-xs leading-5 text-muted">{t("settings.network.scope")}</p>
+        <details className="mb-3 mt-1 text-xs leading-5 text-muted">
+          <summary className="w-fit cursor-pointer rounded-small text-link focus-visible:outline-2 focus-visible:outline-accent">
+            {t("settings.network.addressDetails")}
+          </summary>
+          <ul className="mt-2 list-disc space-y-1 ps-4">
+            <li>{t("settings.network.urlRule")}</li>
+            <li>{t("settings.network.hostRule")}</li>
+            <li>{t("settings.network.tunnelRule")}</li>
+          </ul>
+        </details>
         <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void mutate("POST", { profile, domain, decision }); }}>
           <div className="flex flex-col gap-1 text-[13px] text-settings-secondary"><span>{t("settings.network.profile")}</span><SettingsSelectMenu variant="settings" ariaLabel={t("settings.network.profile")} value={profile} disabled={busy} onSelect={(next) => setProfile(next as Profile)} options={["analysis","mcp"].map((value) => ({ value, label: t(`settings.network.${value}`) }))} /></div>
           <label className="min-w-0 flex-[1_1_12rem] text-[13px] text-settings-secondary">{t("settings.network.domain")}<input value={domain} onChange={(event) => setDomain(event.target.value)} disabled={busy} maxLength={8192} required placeholder="https://api.company.internal/v1" className="settings-field mt-1 block" /></label>

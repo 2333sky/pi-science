@@ -32,6 +32,10 @@
   max-width: 45%;
   flex-shrink: 1;
 }
+.settings-select-surface,
+[popover]:has(.settings-select-surface) {
+  border: 0;
+}
 
 @theme inline {
   --color-bg: var(--bg);

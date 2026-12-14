@@ -30,7 +30,7 @@ const TRIGGER_CLASSES: Record<SettingsSelectVariant, string> = {
   row: TRIGGER_ROW,
   field: TRIGGER_FIELD,
   compact: TRIGGER_COMPACT,
-  settings: "settings-field text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent aria-expanded:border-accent",
+  settings: "settings-field border-0 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent aria-expanded:bg-surface-hover md:text-end",
 };
 
 /** Select menu backed by Astryx DropdownMenu and DropdownMenuRadioGroup/RadioItem.
@@ -90,6 +90,7 @@ export function SettingsSelectMenu({
   const display = selected?.label ?? placeholder ?? value;
   const normalizedQuery = useDeferredValue(query.trim().toLowerCase());
   const isOpen = open && !disabled;
+  const isSettings = variant === "settings";
 
   const results = useMemo(() => {
     const matches: SettingsSelectOption[] = [];
@@ -183,6 +184,7 @@ export function SettingsSelectMenu({
       footer={moreFooter}
       className={cn(
         "settings-select-menu",
+        isSettings && "settings-select-surface",
         searchable && "settings-select-searchable",
         contentClassName,
       )}
@@ -223,12 +225,12 @@ export function SettingsSelectMenu({
                 <DropdownMenuRadioItem
                   key={option.value}
                   value={option.value}
-                  label={<span className="block whitespace-normal [overflow-wrap:anywhere]">{option.label}</span>}
+                  label={<span className={cn("block whitespace-normal [overflow-wrap:anywhere]", isSettings && "md:text-end")}>{option.label}</span>}
                   endContent={
-                    option.hint || checked ? (
+                    option.hint || checked || isSettings ? (
                       <span className="settings-select-end flex min-w-0 shrink items-center gap-2" aria-hidden="true">
                         {option.hint && <span className="max-w-[9rem] min-w-0 whitespace-normal font-mono text-ui-caption text-muted [overflow-wrap:anywhere]">{option.hint}</span>}
-                        {checked && <Check size={14} strokeWidth={2.25} className="shrink-0 text-accent" />}
+                        {(checked || isSettings) && <Check size={14} strokeWidth={2.25} className={cn("shrink-0 text-accent", !checked && "invisible hidden md:block")} />}
                       </span>
                     ) : undefined
                   }

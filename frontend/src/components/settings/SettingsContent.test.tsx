@@ -195,7 +195,7 @@ describe("SettingsContent", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Agent behavior" }));
     expect(await screen.findByText("Context Management")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Default model for new conversations" })).toBeInTheDocument();
-    expect(screen.getByText(/Defaults apply to new conversations/)).toBeInTheDocument();
+    expect(screen.getByText(/existing chat in its composer/)).toBeInTheDocument();
     expect(screen.queryByText(/Configured model defaults/)).not.toBeInTheDocument();
   });
   it("uses a single keyboard tab stop in the navigation and links Agent to model connections", async () => {

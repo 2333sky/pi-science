@@ -12,6 +12,11 @@ import { useSettingsAutosave } from "./useSettingsAutosave";
 
 type WebSettings = { search_enabled: boolean; fetch_enabled: boolean; provider: string; api_keys: Record<string, boolean> };
 const providers = ["auto", "exa", "brave", "tavily", "perplexity", "jina", "deepseek"];
+const providerHelp = new Map([
+  ["auto", "settings.webSearch.providerHelp"],
+  ["exa", "settings.webSearch.exaHelp"],
+  ["deepseek", "settings.webSearch.deepseekHelp"],
+]);
 
 export function WebSearchTab() {
   const { t } = useTranslation();
@@ -65,6 +70,7 @@ export function WebSearchTab() {
   }
   useSettingsAutosave(dirty && !busy && !failed ? JSON.stringify(data) : null, save);
   function change(patch: Partial<WebSettings>) { setData((previous) => previous ? { ...previous, ...patch } : previous); setSaved(false); setFailed(false); }
+  const helpKey = data && providerHelp.get(data.provider);
   return <div className="space-y-5">
     <p className="text-xs leading-5 text-muted">{t("settings.consistency.webDependency")} {t("settings.webSearch.description")}</p>
     {error && <p role="alert" className="text-ui-label text-error-text">{error}</p>}
@@ -78,7 +84,7 @@ export function WebSearchTab() {
         <SettingsRow label={t("settings.webSearch.provider")}>
           <SettingsSelectMenu variant="settings" className="settings-row-field" ariaLabel={t("settings.webSearch.provider")} value={data.provider} disabled={busy} onSelect={(provider) => change({ provider })} options={providers.map((provider) => ({ value: provider, label: provider === "auto" ? t("settings.webSearch.auto") : provider === "deepseek" ? "DeepSeek" : provider === "exa" ? "Exa" : provider === "jina" ? "Jina" : provider[0]!.toUpperCase() + provider.slice(1) }))} />
         </SettingsRow>
-        <p className="mt-2 text-[13px] leading-relaxed text-settings-secondary">{t(data.provider === "deepseek" ? "settings.webSearch.deepseekHelp" : "settings.webSearch.providerHelp")}</p>
+        {helpKey && <p className="mt-2 text-xs leading-5 text-muted">{t(helpKey)}</p>}
         {data.provider !== "auto" && <div className="mt-4 space-y-2">
           <label className="block text-ui-label">{t("settings.webSearch.apiKey")}<input type="password" autoComplete="new-password" value={key} disabled={busy} onChange={(event) => { const value = event.target.value; setKeyDrafts((previous) => ({ ...previous, [data.provider]: value })); setSaved(false); }} placeholder={t(data.api_keys[data.provider] ? "settings.webSearch.keyConfigured" : "settings.webSearch.keyEmpty")} className="settings-field mt-2 block max-w-md" /></label>
           <div className="mt-2 flex flex-wrap gap-3">

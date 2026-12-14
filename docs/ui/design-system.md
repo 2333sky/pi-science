@@ -200,8 +200,10 @@ with quiet separators, and card content for surfaces that need an independent
 edge. Keep previews self-contained. Existing Research tools managers can opt
 into their card treatment. Use 16 px section headings, 14 px labels, and
 12–13 px supporting text. Standard rows are at least 56 px high. Desktop
-fields are 36 px high and share a right edge. On narrow sheets, fields stack and
-interactive targets retain their mobile size. The Settings palette refers to
+fields are 36 px high and share a right edge. Settings dropdowns use a filled
+trigger without an outline border and align the value and option labels to the
+right on desktop. On narrow sheets, fields stack, dropdown text aligns to the
+left, and interactive targets retain their mobile size. The Settings palette refers to
 the existing sidebar, surface, divider, control, and accent tokens in both
 themes. Selected navigation uses a single cobalt tint and a foreground with
 sufficient contrast.
@@ -209,6 +211,8 @@ sufficient contrast.
 Leave the ordinary autosave state visually quiet. Show pending drafts, actionable
 errors, and acknowledgements for explicit changes such as credentials. Preserve
 security implications, storage scope, validation errors, and control labels.
+Keep decision-critical guidance visible and put detailed rules in a keyboard
+operable disclosure next to the relevant controls.
 Use the native field label for inputs and accessible names for dropdowns,
 switches, and icon actions.
 
