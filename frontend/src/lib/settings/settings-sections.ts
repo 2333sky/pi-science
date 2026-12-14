@@ -44,7 +44,7 @@ export function movedToolSection(section: SettingsSection | null | undefined): M
   return null;
 }
 
-export function researchToolsPath(cwd: string | null, section: MovedToolSection = "overview"): string {
+export function researchToolsPath(cwd: string | null, section?: MovedToolSection): string {
   const root = cwd ? `/workspace/${encodeURIComponent(cwd)}` : "";
-  return `${root}/tools${section === "overview" ? "" : `?section=${section}`}`;
+  return `${root}/tools${section ? `?section=${section}` : ""}`;
 }

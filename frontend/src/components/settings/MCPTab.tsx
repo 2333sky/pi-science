@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Loader2, Plus, Search } from "lucide-react";
 import type { McpConnector, McpConnectorCreate, McpConnectorUpdate, McpProbeResult, McpRuntimeConfig } from "@pi-science/contracts";
@@ -45,6 +45,7 @@ export function MCPTab({ workspaceCwd, active = true }: { workspaceCwd: string |
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const searchInput = useRef<HTMLInputElement>(null);
+  const confirmationRef = useRef<Promise<boolean> | null>(null);
   const queryClient = useQueryClient();
   const { mutateAsync, reset } = useMutation({
     mutationKey: mcpMutation.mutationKey,
@@ -109,29 +110,41 @@ export function MCPTab({ workspaceCwd, active = true }: { workspaceCwd: string |
     { id: "user", label: t("settings.mcpPage.userServers"), connectors: filtered.filter((connector) => connector.source !== "builtin") },
   ];
 
-  useEffect(() => {
-    const guard = (event: BeforeUnloadEvent) => { if (!(adding || editing) || !formDirty) return; event.preventDefault(); };
-    window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard);
-  }, [adding, editing, formDirty]);
+  const formOpen = Boolean(adding || editing);
+  const hasPendingChanges = useCallback(() => formOpen && (formDirty || queryClient.isMutating(mcpMutation) > 0),
+    [formDirty, formOpen, queryClient]);
+  const confirmDiscard = useCallback(() => {
+    if (queryClient.isMutating(mcpMutation)) return false;
+    if (!formOpen || !formDirty) return true;
+    if (!feedback) return window.confirm(t("settings.mcpPage.discardConfirm"));
+    if (confirmationRef.current) return false;
+    confirmationRef.current = feedback.confirm({
+      title: t("settings.mcpPage.leaveTitle"),
+      message: t("settings.mcpPage.leaveMessage"),
+      confirmLabel: t("settings.mcpPage.leaveDiscard"),
+      destructive: true,
+    }).finally(() => { confirmationRef.current = null; });
+    return confirmationRef.current;
+  }, [feedback, formDirty, formOpen, queryClient, t]);
 
-  // Section changes, sidebar navigation, and browser history all leave the
-  // manager without a beforeunload event; register the same guard with the
-  // shell-owned router blocker instead of adding a second blocker here.
-  useEffect(() => registerNavigationGuard({
-    id: "mcp-connector-editor",
-    order: 0,
-    shouldBlock: ({ current, next }) => Boolean((adding || editing) && formDirty)
-      && (current.pathname !== next.pathname || current.search !== next.search),
-    resolve: async () => {
-      if (!feedback) return true;
-      return feedback.confirm({
-        title: t("settings.mcpPage.leaveTitle"),
-        message: t("settings.mcpPage.leaveMessage"),
-        confirmLabel: t("settings.mcpPage.leaveDiscard"),
-        destructive: true,
-      });
-    },
-  }), [adding, editing, feedback, formDirty, t]);
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!hasPendingChanges()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", guard);
+    const unregister = registerNavigationGuard({
+      id: "mcp-connector-editor",
+      shouldBlock: ({ current, next }) => hasPendingChanges()
+        && (current.pathname !== next.pathname || current.search !== next.search),
+      resolve: confirmDiscard,
+    });
+    return () => {
+      unregister();
+      window.removeEventListener("beforeunload", guard);
+    };
+  }, [confirmDiscard, hasPendingChanges]);
 
   const mutate = (id: string, action: ConnectorMutation["action"]) => runMutation(id, async () => {
     await action();
@@ -154,6 +167,7 @@ export function MCPTab({ workspaceCwd, active = true }: { workspaceCwd: string |
   });
 
   const saveConnector = async () => {
+    if (confirmationRef.current) return;
     let save: () => Promise<McpConnector>;
     try {
       if (editing) {
@@ -198,14 +212,28 @@ export function MCPTab({ workspaceCwd, active = true }: { workspaceCwd: string |
     await Promise.all([refreshConnectors(), refreshTools(connector.connector_id)]);
   });
 
+  const afterDiscard = (action: () => void) => {
+    const decision = confirmDiscard();
+    if (decision === true) action();
+    else if (decision) void decision.then((discard) => { if (discard) action(); });
+  };
+  const toggleAdd = () => afterDiscard(() => {
+    closeForm();
+    if (!adding) {
+      setAdding(true);
+      setError(null);
+    }
+  });
   const beginEdit = (connector: McpConnector) => {
-    if (connector.source === "builtin") return;
-    setEditing(connector);
-    setAdding(false);
-    setForm(formFor(connector));
-    setAdvanced(false);
-    setError(null);
-    setFieldError(null);
+    if (connector.source === "builtin" || editing?.connector_id === connector.connector_id) return;
+    afterDiscard(() => {
+      setEditing(connector);
+      setAdding(false);
+      setForm(formFor(connector));
+      setAdvanced(false);
+      setError(null);
+      setFieldError(null);
+    });
   };
   if (connectorRead.isLoading) return <div className="flex min-h-[240px] items-center justify-center text-sm text-muted"><Loader2 size={18} className="mr-2 animate-spin" />{t("settings.mcpPage.loading")}</div>;
 
@@ -222,14 +250,14 @@ export function MCPTab({ workspaceCwd, active = true }: { workspaceCwd: string |
         onSelect={(next) => setFilter(next as Filter)}
         className="bg-surface-raised shadow-sm hover:bg-surface-hover"
       />
-      <button type="button" disabled={!actionsEnabled} onClick={() => { if (adding) closeForm(); else { setEditing(null); setAdding(true); setForm(blank); setError(null); } }} className="inline-flex min-h-10 items-center gap-1.5 rounded-input bg-accent-fill px-3.5 text-ui-caption font-medium text-accent-fg shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"><Plus size={14} />{t("settings.mcpPage.addConnector")}</button>
+      <button type="button" disabled={!actionsEnabled} onClick={toggleAdd} className="inline-flex min-h-10 items-center gap-1.5 rounded-input bg-accent-fill px-3.5 text-ui-caption font-medium text-accent-fg shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"><Plus size={14} />{t("settings.mcpPage.addConnector")}</button>
     </div>
     {(error || connectorRead.error) && (
       <p role="alert" className="rounded-input bg-error/10 px-3 py-2 text-ui-caption text-error-text [overflow-wrap:anywhere]">
         {error ?? connectorRead.error?.message}
       </p>
     )}
-    {(adding || editing) && <ConnectorForm form={form} advanced={advanced} editing={Boolean(editing)} busy={!actionsEnabled} error={fieldError} onChange={updateForm} onAdvanced={() => setAdvanced((value) => !value)} onCancel={() => { if (!formDirty || window.confirm(t("settings.mcpPage.discardConfirm"))) closeForm(); }} onSave={() => void saveConnector()} />}
+    {(adding || editing) && <ConnectorForm form={form} advanced={advanced} editing={Boolean(editing)} busy={!actionsEnabled} error={fieldError} onChange={updateForm} onAdvanced={() => setAdvanced((value) => !value)} onCancel={() => afterDiscard(closeForm)} onSave={() => void saveConnector()} />}
     {groups.filter((group) => group.connectors.length).map((group) => (
       <section key={group.id} aria-labelledby={`mcp-${group.id}-heading`} className="space-y-2">
         <h2 id={`mcp-${group.id}-heading`} className="px-1 text-ui-body font-semibold text-text">{group.label}</h2>

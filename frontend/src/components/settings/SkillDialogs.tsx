@@ -1,11 +1,12 @@
 import { inputClass } from "../ui/controls";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useNewWorkspaceConversation } from "../sidebar/workspace-navigation";
 import { Loader2, MessageSquarePlus, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FeedbackContext } from "../feedback/feedback-context";
 import { useUiStore } from "../../lib/ui";
 import { skillsMutations, type SkillUploadCandidate, type GithubSkillCandidate, type SkillScope } from "../../lib/skills/skills-mutations";
+import { registerNavigationGuard } from "../../lib/navigation-guard";
 import { Modal } from "../ui/Modal";
 
 function DialogShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -96,6 +97,8 @@ export function SkillEditorDialog({
   const [description, setDescription] = useState(initial?.description ?? "");
   const [body, setBody] = useState(initial?.body ?? "");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const confirmationRef = useRef<Promise<boolean> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -106,21 +109,52 @@ export function SkillEditorDialog({
     setError(null);
   }, [open, initial]);
 
-  if (!open) return null;
-
-  const dirty = name !== (initial?.name ?? "") || description !== (initial?.description ?? "") || body !== (initial?.body ?? "");
-  const requestClose = async () => {
-    if (!dirty || !feedback) { onClose(); return; }
-    const discard = await feedback.confirm({
+  const dirty = name !== (initial?.name ?? "") || description !== (initial?.description ?? "")
+    || body !== (initial?.body ?? "")
+    || (!initial && (target.scope !== "user" || target.cwd !== (cwd || workspaces[0] || "")));
+  const confirmDiscard = useCallback(() => {
+    if (savingRef.current) return false;
+    if (!dirty) return true;
+    if (!feedback) return window.confirm(t("skills.leaveMessage"));
+    if (confirmationRef.current) return false;
+    confirmationRef.current = feedback.confirm({
       title: t("skills.leaveTitle"),
       message: t("skills.leaveMessage"),
       confirmLabel: t("skills.leaveDiscard"),
       destructive: true,
+    }).finally(() => { confirmationRef.current = null; });
+    return confirmationRef.current;
+  }, [dirty, feedback, t]);
+
+  useEffect(() => {
+    if (!open) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirty && !savingRef.current) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    const unregister = registerNavigationGuard({
+      id: "skill-editor",
+      shouldBlock: ({ current, next }) => (dirty || savingRef.current)
+        && (current.pathname !== next.pathname || current.search !== next.search),
+      resolve: confirmDiscard,
     });
-    if (discard) onClose();
+    return () => {
+      unregister();
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, [confirmDiscard, dirty, open]);
+
+  if (!open) return null;
+
+  const requestClose = async () => {
+    if (await confirmDiscard()) onClose();
   };
 
   const submit = async () => {
+    if (savingRef.current || confirmationRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -133,6 +167,7 @@ export function SkillEditorDialog({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -143,19 +178,19 @@ export function SkillEditorDialog({
         <ScopeSelect target={target} fixedCwd={cwd} workspaces={workspaces} disabled={saving || Boolean(initial)} />
         <label className="block text-ui-label text-muted">
           {t("skills.formName")}
-          <input className={`${inputClass} mt-1 w-full`} value={name} disabled={Boolean(initial?.name)} onChange={(event) => setName(event.target.value)} />
+          <input className={`${inputClass} mt-1 w-full`} value={name} disabled={saving || Boolean(initial?.name)} onChange={(event) => setName(event.target.value)} />
         </label>
         <label className="block text-ui-label text-muted">
           {t("skills.formDescription")}
-          <textarea className={`${textareaClass} mt-1 min-h-16 resize-y`} value={description} onChange={(event) => setDescription(event.target.value)} />
+          <textarea className={`${textareaClass} mt-1 min-h-16 resize-y`} value={description} disabled={saving} onChange={(event) => setDescription(event.target.value)} />
         </label>
         <label className="block text-ui-label text-muted">
           {t("skills.formBody")}
-          <textarea className={`${textareaClass} mt-1 min-h-48 resize-y font-mono text-xs`} value={body} onChange={(event) => setBody(event.target.value)} placeholder="---" />
+          <textarea className={`${textareaClass} mt-1 min-h-48 resize-y font-mono text-xs`} value={body} disabled={saving} onChange={(event) => setBody(event.target.value)} placeholder="---" />
         </label>
         <ErrorNote message={error} />
         <div className="flex justify-end gap-2">
-          <button type="button" className="min-h-10 rounded-input border border-border px-3 text-ui-caption text-muted hover:bg-surface-2" onClick={() => void requestClose()}>{t("common.cancel")}</button>
+          <button type="button" className="min-h-10 rounded-input border border-border px-3 text-ui-caption text-muted hover:bg-surface-2" disabled={saving} onClick={() => void requestClose()}>{t("common.cancel")}</button>
           <button type="button" disabled={saving || !name || !description} onClick={() => void submit()} className="flex min-h-10 items-center gap-1.5 rounded-input bg-accent px-3 text-ui-caption text-white disabled:opacity-50">
             {saving && <Loader2 size={12} className="animate-spin" />}
             {t("common.save")}

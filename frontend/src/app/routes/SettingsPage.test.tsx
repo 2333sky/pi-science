@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { SettingsPage } from "./SettingsPage";
 import { WorkspaceProvider } from "../../lib/workspace";
 import { queryClient } from "../../lib/client/query-client";
 import { useUiStore } from "../../lib/ui";
+import { writeToolsView } from "./tool-view-preference";
 import i18n from "../../i18n";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -20,6 +21,10 @@ const fetchMock = vi.fn(async (url: string) => {
   return jsonResponse({ error: `unhandled ${url}` }, 404);
 });
 
+function LocationSearch() {
+  return <output data-testid="tools-search">{useLocation().search}</output>;
+}
+
 function renderShell(initial = "/settings") {
   return render(
     <MemoryRouter initialEntries={[initial]}>
@@ -28,8 +33,8 @@ function renderShell(initial = "/settings") {
         <Route path="/workspace/:cwd" element={<div>workspace-home</div>} />
         <Route path="/settings" element={<WorkspaceProvider><SettingsPage /></WorkspaceProvider>} />
         <Route path="/workspace/:cwd/settings" element={<WorkspaceProvider><SettingsPage /></WorkspaceProvider>} />
-        <Route path="/tools" element={<div>global-tools</div>} />
-        <Route path="/workspace/:cwd/tools" element={<div>workspace-tools</div>} />
+        <Route path="/tools" element={<div>global-tools<LocationSearch /></div>} />
+        <Route path="/workspace/:cwd/tools" element={<div>workspace-tools<LocationSearch /></div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -80,6 +85,12 @@ describe("SettingsPage legacy route shell", () => {
     renderShell("/workspace/proj/settings?section=environments");
     expect(await screen.findByText("workspace-tools")).toBeInTheDocument();
     expect(useUiStore.getState().settingsOpen).toBe(false);
+  });
+
+  it.each([null, "proj"])("routes legacy Capabilities to explicit overview in scope %s", async (cwd) => {
+    writeToolsView(cwd, "skills");
+    renderShell(`${cwd ? "/workspace/proj" : ""}/settings?section=capabilities`);
+    expect(await screen.findByTestId("tools-search")).toHaveTextContent("?section=overview");
   });
 
   it("restores a linked settings section", async () => {

@@ -33,7 +33,7 @@ vi.mock("../../lib/artifacts", async (importOriginal) => {
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="palette-location">{location.pathname}</output>;
+  return <output data-testid="palette-location">{location.pathname}{location.search}</output>;
 }
 
 function Harness({ cwd = "/proj" }: { cwd?: string | null }) {
@@ -160,6 +160,24 @@ describe("WorkspaceCommandPalette", () => {
     fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it.each([
+    ["capabilities", "Research tools", "/tools"],
+    ["skills", "Skills", "/tools?section=skills"],
+    ["connector", "MCP connectors", "/tools?section=mcp"],
+    ["environments", "Shared environments", "/tools?section=environment"],
+  ])("finds the global %s tool command without a project", async (query, label, destination) => {
+    renderHarness(null);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    const input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: query } });
+    const option = await within(dialog).findByRole("option", { name: label });
+    expect(within(dialog).queryByRole("option", { name: /Subagents/ })).toBeNull();
+    if (query === "capabilities") fireEvent.keyDown(input, { key: "Enter" });
+    else fireEvent.click(option);
+    await waitFor(() => expect(screen.getByTestId("palette-location")).toHaveTextContent(destination));
   });
 
   it("searches workspace files asynchronously and opens the selected file on Enter", async () => {

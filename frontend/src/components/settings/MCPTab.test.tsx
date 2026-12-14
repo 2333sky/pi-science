@@ -853,3 +853,27 @@ it("confirms before leaving an unsaved connector form", async () => {
   fireEvent.click(within(second).getByRole("button", { name: "Discard changes" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/workspace/proj/session/s1"));
 });
+
+
+it("confirms before Add connector closes a dirty draft", async () => {
+  function GuardHost() {
+    useGuardedNavigation();
+    return <MCPTab workspaceCwd="proj" />;
+  }
+  const router = createMemoryRouter([{ path: "/", element: <GuardHost /> }]);
+  render(<QueryClientProvider client={queryClient}><FeedbackProvider><RouterProvider router={router} /></FeedbackProvider></QueryClientProvider>);
+
+  const add = await screen.findByRole("button", { name: "Add connector" });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "An unsaved connector" } });
+  fireEvent.click(add);
+  const first = await screen.findByRole("alertdialog");
+  fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Name")).toHaveValue("An unsaved connector");
+
+  fireEvent.click(add);
+  const second = await screen.findByRole("alertdialog");
+  fireEvent.click(within(second).getByRole("button", { name: "Discard changes" }));
+  await waitFor(() => expect(screen.queryByLabelText("Name")).not.toBeInTheDocument());
+});

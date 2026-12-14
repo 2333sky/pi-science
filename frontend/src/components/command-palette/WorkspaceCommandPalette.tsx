@@ -1,3 +1,4 @@
+import { researchToolsPath } from "../../lib/settings/settings-sections";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CommandPalette, CommandPaletteFooter, CommandPaletteInput } from "@astryxdesign/core/CommandPalette";
@@ -303,6 +304,55 @@ export function WorkspaceCommandPalette({
     );
 
     // 4. Navigation group
+    otherItems.push(
+      {
+        id: "nav:tools",
+        label: t("nav.tools"),
+        auxiliaryData: {
+          group: groups.navigation,
+          keywords: ["tools", "research tools", "capabilities", "agents", "skills", "mcp", "environment", "科研工具", "能力", "技能", "连接器", "环境"],
+          icon: "tools",
+          run: () => {
+            navigate(researchToolsPath(cwd));
+            closeSidebarOnNarrow();
+          },
+        },
+      },
+      {
+        id: "tool:skills",
+        label: t("skills.title"),
+        auxiliaryData: {
+          group: groups.navigation,
+          subtitle: t("nav.tools"),
+          keywords: ["tools", "research tools", "skills", "技能", "能力"],
+          icon: "tools",
+          run: () => { navigate(researchToolsPath(cwd, "skills")); closeSidebarOnNarrow(); },
+        },
+      },
+      {
+        id: "tool:mcp",
+        label: t("settings.mcp"),
+        auxiliaryData: {
+          group: groups.navigation,
+          subtitle: t("nav.tools"),
+          keywords: ["tools", "research tools", "mcp", "connector", "connectors", "连接器"],
+          icon: "tools",
+          run: () => { navigate(researchToolsPath(cwd, "mcp")); closeSidebarOnNarrow(); },
+        },
+      },
+      {
+        id: "tool:environment",
+        label: t(cwd ? "settings.environments" : "settings.environments.title"),
+        auxiliaryData: {
+          group: groups.navigation,
+          subtitle: t("nav.tools"),
+          keywords: ["tools", "research tools", "environment", "environments", "compute", "环境", "计算"],
+          icon: "tools",
+          run: () => { navigate(researchToolsPath(cwd, "environment")); closeSidebarOnNarrow(); },
+        },
+      },
+    );
+
     if (cwd) {
       otherItems.push(
         {
@@ -332,19 +382,6 @@ export function WorkspaceCommandPalette({
           },
         },
         {
-          id: "nav:tools",
-          label: t("nav.tools"),
-          auxiliaryData: {
-            group: groups.navigation,
-            keywords: ["tools", "research tools", "capabilities", "agents", "skills", "mcp", "environment", "科研工具", "能力", "技能", "连接器", "环境"],
-            icon: "tools",
-            run: () => {
-              navigate(`${root}/tools`);
-              closeSidebarOnNarrow();
-            },
-          },
-        },
-        {
           id: "tool:agents",
           label: t("settings.subagents.title"),
           auxiliaryData: {
@@ -353,39 +390,6 @@ export function WorkspaceCommandPalette({
             keywords: ["tools", "research tools", "agents", "subagents", "agent", "智能体", "子智能体"],
             icon: "tools",
             run: () => { navigate(`${root}/tools?section=agents`); closeSidebarOnNarrow(); },
-          },
-        },
-        {
-          id: "tool:skills",
-          label: t("skills.title"),
-          auxiliaryData: {
-            group: groups.navigation,
-            subtitle: t("nav.tools"),
-            keywords: ["tools", "research tools", "skills", "技能", "能力"],
-            icon: "tools",
-            run: () => { navigate(`${root}/tools?section=skills`); closeSidebarOnNarrow(); },
-          },
-        },
-        {
-          id: "tool:mcp",
-          label: t("settings.mcp"),
-          auxiliaryData: {
-            group: groups.navigation,
-            subtitle: t("nav.tools"),
-            keywords: ["tools", "research tools", "mcp", "connector", "connectors", "连接器"],
-            icon: "tools",
-            run: () => { navigate(`${root}/tools?section=mcp`); closeSidebarOnNarrow(); },
-          },
-        },
-        {
-          id: "tool:environment",
-          label: t("settings.environments"),
-          auxiliaryData: {
-            group: groups.navigation,
-            subtitle: t("nav.tools"),
-            keywords: ["tools", "research tools", "environment", "environments", "compute", "环境", "计算"],
-            icon: "tools",
-            run: () => { navigate(`${root}/tools?section=environment`); closeSidebarOnNarrow(); },
           },
         },
         {
