@@ -1,3 +1,6 @@
+import { blankComposerKeyForLocation } from "../client/session-key";
+import { conversationSessionId } from "./session-route";
+
 /** Per-workspace source research route for auxiliary pages (memory, runs,
  *  files, future research tools).
  *
@@ -67,5 +70,42 @@ function isResearchRoute(cwd: string, value: unknown): value is ResearchRoute {
   if (route.sessionId !== undefined && typeof route.sessionId !== "string") return false;
   if (route.blankKey !== undefined && typeof route.blankKey !== "string") return false;
   const root = `/workspace/${encodeURIComponent(cwd)}`;
-  return route.path === root || route.path.startsWith(`${root}/`);
+  const pathname = route.path.split("?", 1)[0];
+  return pathname === root || pathname.startsWith(`${root}/`);
+}
+
+/** Capture a research route as this workspace's source. Auxiliary pages never
+ *  replace the source, so switching between them keeps the original research. */
+export function rememberLocationAsResearch(cwd: string, location: { pathname: string; search: string; key: string; state?: unknown }) {
+  const root = `/workspace/${encodeURIComponent(cwd)}`;
+  const sessionId = conversationSessionId(location.pathname);
+  if (sessionId) {
+    // A session-scoped runs view is still navigation chrome around the
+    // research; keep the source clean so a later return lands on the research.
+    rememberResearchRoute(cwd, { cwd, path: sessionResearchPath(cwd, sessionId, location.search), sessionId });
+    return;
+  }
+  if (location.pathname === root || location.pathname === `${root}/new`) {
+    const search = stripRunsSearchParams(location.search);
+    rememberResearchRoute(cwd, {
+      cwd,
+      path: location.pathname + (search ? `?${search}` : ""),
+      blankKey: blankComposerKeyForLocation(cwd, location),
+    });
+    return;
+  }
+}
+
+/** Remove runs-only query parameters while preserving the source session and
+ *  unrelated parameters. */
+export function stripRunsSearchParams(search: string): string {
+  const params = new URLSearchParams(search);
+  for (const key of ["view", "execution", "session_id"]) params.delete(key);
+  return params.toString();
+}
+
+export function sessionResearchPath(cwd: string, sessionId: string, search = ""): string {
+  const root = `/workspace/${encodeURIComponent(cwd)}`;
+  const cleaned = stripRunsSearchParams(search);
+  return `${root}/session/${encodeURIComponent(sessionId)}${cleaned ? `?${cleaned}` : ""}`;
 }

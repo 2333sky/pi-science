@@ -3,16 +3,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useUiStore } from "../../lib/ui";
 import { isNarrowViewport } from "../../lib/ui/viewport";
 import { useRuntimeStore } from "../../lib/agent-runtime";
-import { blankComposerDraftKey } from "../../lib/client/session-key";
-import { conversationSessionId } from "../../lib/conversation/session-route";
 import { forgetLastConversation, readLastConversation } from "../../lib/conversation/last-conversation";
-import { forgetResearchRoute, readResearchRoute, rememberResearchRoute } from "../../lib/conversation/research-return";
+import { forgetResearchRoute, readResearchRoute, sessionResearchPath } from "../../lib/conversation/research-return";
 
 /** State used to restore a blank research entry and its references when an
  *  auxiliary page returns. */
 export type ResearchNavigationState = {
-  workspaceReferenceSource?: string;
-  composerDraftSource?: string;
+  blankDraftKey?: string;
   landingIntent?: { kind: "explicit-new" | "active-session-deleted"; cwd: string };
 };
 
@@ -40,44 +37,6 @@ export function useNewWorkspaceConversation(cwd: string | null) {
     navigate(next, { replace: location.pathname === next, state: options?.draft !== undefined ? { initialDraft: options.draft } : undefined });
     closeSidebarOnNarrow();
   };
-}
-
-/** Capture a research route as this workspace's source. Auxiliary pages never
- *  replace the source, so switching between them keeps the original research. */
-export function rememberLocationAsResearch(cwd: string, location: { pathname: string; search: string; key: string }) {
-  const root = `/workspace/${encodeURIComponent(cwd)}`;
-  const sessionId = conversationSessionId(location.pathname);
-  if (sessionId) {
-    // A session-scoped runs view is still navigation chrome around the
-    // research; keep the source clean so a later return lands on the research.
-    rememberResearchRoute(cwd, { cwd, path: sessionResearchPath(cwd, sessionId, location.search), sessionId });
-    return;
-  }
-  if (location.pathname === root || location.pathname === `${root}/new`) {
-    rememberResearchRoute(cwd, { cwd, path: location.pathname, blankKey: blankComposerDraftKey(cwd, location.key) });
-    return;
-  }
-}
-
-export function useRememberResearchRoute(cwd: string) {
-  const location = useLocation();
-  useEffect(() => {
-    rememberLocationAsResearch(cwd, location);
-  }, [cwd, location]);
-}
-
-/** Remove runs-only query parameters while preserving the source session and
- *  unrelated parameters. */
-export function stripRunsSearchParams(search: string): string {
-  const params = new URLSearchParams(search);
-  for (const key of ["view", "execution", "session_id"]) params.delete(key);
-  return params.toString();
-}
-
-export function sessionResearchPath(cwd: string, sessionId: string, search = ""): string {
-  const root = `/workspace/${encodeURIComponent(cwd)}`;
-  const cleaned = stripRunsSearchParams(search);
-  return `${root}/session/${encodeURIComponent(sessionId)}${cleaned ? `?${cleaned}` : ""}`;
 }
 
 export function resolveResearchReturnTarget(
@@ -115,10 +74,8 @@ export function resolveResearchReturnTarget(
       return {
         to: saved.path,
         state: {
-          workspaceReferenceSource: saved.blankKey,
-          composerDraftSource: saved.blankKey,
-          // A saved root blank must block the root auto-navigation long enough
-          // for the composer to adopt the draft and references.
+          blankDraftKey: saved.blankKey,
+          // A restored root entry is an intentional blank research route.
           landingIntent: { kind: "explicit-new", cwd },
         },
         blankKey: saved.blankKey,

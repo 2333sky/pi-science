@@ -67,7 +67,7 @@ describe("FilesPage", () => {
     expect(screen.getByText("1 referenced item")).toBeInTheDocument();
     const back = screen.getByTestId("page-back");
     expect(back).toHaveAttribute("data-back-to", "/workspace/proj/new");
-    expect(JSON.parse(back.getAttribute("data-back-state")!)).toMatchObject({ workspaceReferenceSource: scope });
+    expect(JSON.parse(back.getAttribute("data-back-state")!)).toMatchObject({ blankDraftKey: scope });
   });
 
   it("returns to the saved source research with its query when the URL does not override it", () => {

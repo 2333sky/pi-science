@@ -44,8 +44,7 @@ it("keeps a returned root blank in place instead of auto-opening history", async
   const key = blankComposerDraftKey("proj", "returned");
   const router = mount("/workspace/proj", false, {
     landingIntent: { kind: "explicit-new", cwd: "proj" },
-    composerDraftSource: key,
-    workspaceReferenceSource: key,
+    blankDraftKey: key,
   });
   await act(async () => {});
   expect(router.state.location.pathname).toBe("/workspace/proj");

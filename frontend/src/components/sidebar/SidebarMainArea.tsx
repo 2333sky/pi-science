@@ -6,7 +6,7 @@ import { useUiStore } from "../../lib/ui";
 import { preloadSettingsContent } from "../settings/settings-loading";
 import { useMemorySummary } from "../../lib/memory";
 import { WorkspaceSessionList } from "./WorkspaceSessionList";
-import { closeSidebarOnNarrow, useNewWorkspaceConversation, useRememberResearchRoute, useResearchReturnTarget } from "./workspace-navigation";
+import { closeSidebarOnNarrow, useNewWorkspaceConversation, useResearchReturnTarget } from "./workspace-navigation";
 
 export function SidebarMainArea({ cwd, renderSessions }: {
   cwd: string;
@@ -23,7 +23,6 @@ export function SidebarMainArea({ cwd, renderSessions }: {
   const memoryPath = `${root}/memory`;
   const memoryActive = location.pathname === memoryPath;
   const researchReturn = useResearchReturnTarget(cwd);
-  useRememberResearchRoute(cwd);
   const linkClass = "flex h-nav items-center gap-2 rounded-input px-2 text-ui-label text-muted transition-colors hover:bg-surface-hover hover:text-text";
   const selectedClass = "bg-surface-selected font-medium text-text before:absolute before:left-0 before:h-4 before:w-[3px] before:rounded-r-full before:bg-accent before:content-[''] [&_svg]:text-accent";
   const memoryLabel = t("nav.knowledge");

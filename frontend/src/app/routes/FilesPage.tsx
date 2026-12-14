@@ -57,10 +57,10 @@ export function FilesPage() {
       ? `${workspaceRoot}/session/${encodeURIComponent(querySessionId)}`
       : researchReturn.to;
   const backState = targetsNewConversation
-    ? { workspaceReferenceSource: referenceScope }
+    ? { blankDraftKey: referenceScope }
     : querySessionId || researchReturn.sessionId
       ? undefined
-      : { ...researchReturn.state, workspaceReferenceSource: referenceScope };
+      : { ...researchReturn.state, blankDraftKey: referenceScope };
 
   return (
     <WorkspacePage

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { GitFork, Loader2, MoreHorizontal, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { useTranslation } from "react-i18next";
-import { blankComposerDraftKey } from "../../lib/client/session-key";
+import { blankComposerKeyForLocation } from "../../lib/client/session-key";
 import type { SessionInfo } from "../../lib/client/types";
 import { useRuntimeStore } from "../../lib/agent-runtime";
 import { regenerateSessionTitle, renameSession } from "../../lib/agent-runtime/naming";
@@ -119,7 +119,7 @@ export function WorkspaceSessionList({ cwd }: { cwd: string }) {
       const current = live.current.location;
       if (rootAutoOpenKey.current === current.key) return;
       if (blocksRootAutoNavigation(current.state, cwd)) return;
-      const blankKey = blankComposerDraftKey(cwd, current.key);
+      const blankKey = blankComposerKeyForLocation(cwd, current);
       const { composerDrafts } = useRuntimeStore.getState();
       const hasReferences = useUiStore.getState().workspaceReferences.some(
         (item) => item.cwd === cwd && item.conversationKey === blankKey,
@@ -137,7 +137,7 @@ export function WorkspaceSessionList({ cwd }: { cwd: string }) {
     if (!isWorkspaceRoot || !sessionsLoaded || sessionsEmpty || sessionsLoading || sessionsLoadError) return;
     if (rootAutoOpenKey.current === location.key) return;
     if (blocksRootAutoNavigation(live.current.location.state, cwd)) return;
-    const blankKey = blankComposerDraftKey(cwd, location.key);
+    const blankKey = blankComposerKeyForLocation(cwd, location);
     const { composerDrafts } = useRuntimeStore.getState();
     const hasReferences = useUiStore.getState().workspaceReferences.some(
       (item) => item.cwd === cwd && item.conversationKey === blankKey,
@@ -145,7 +145,7 @@ export function WorkspaceSessionList({ cwd }: { cwd: string }) {
     if (composerDrafts[blankKey] || hasReferences) return;
     rootAutoOpenKey.current = location.key;
     navigate(`${workspaceRoot}/session/${encodeURIComponent(sessions[0]!.id)}`);
-  }, [cwd, isWorkspaceRoot, location.key, location.state, navigate, sessions, sessionsEmpty, sessionsLoadError, sessionsLoaded, sessionsLoading, workspaceRoot]);
+  }, [cwd, isWorkspaceRoot, location, navigate, sessions, sessionsEmpty, sessionsLoadError, sessionsLoaded, sessionsLoading, workspaceRoot]);
 
   // Auxiliary pages: load the first page so a direct Memory, Runs, Files, or
   // Tools entry still has research history and return targets.

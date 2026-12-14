@@ -1,4 +1,4 @@
-import { blankComposerDraftKey } from "../../lib/client/session-key";
+import { blankComposerKeyForLocation } from "../../lib/client/session-key";
 import { matchPath, Outlet, useLocation, useMatch } from "react-router-dom";
 import { registerNavigationGuard } from "../../lib/navigation-guard";
 import { useGuardedNavigation } from "./useGuardedNavigation";
@@ -108,7 +108,7 @@ function InspectorTabsHost({
 import { useTranslation } from "react-i18next";
 import { conversationSessionId } from "../../lib/conversation/session-route";
 import { readLastConversation, rememberLastConversation } from "../../lib/conversation/last-conversation";
-import { readResearchRoute } from "../../lib/conversation/research-return";
+import { readResearchRoute, rememberLocationAsResearch } from "../../lib/conversation/research-return";
 
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
@@ -168,8 +168,10 @@ export function ProjectsLayout() {
   const workspaceRoot = activeCwd ? `/workspace/${encodeURIComponent(activeCwd)}` : "";
   const activeConversationSessionId = conversationSessionId(location.pathname);
   useEffect(() => {
-    if (activeCwd && activeConversationSessionId) rememberLastConversation(activeCwd, activeConversationSessionId);
-  }, [activeConversationSessionId, activeCwd]);
+    if (!activeCwd) return;
+    rememberLocationAsResearch(activeCwd, location);
+    if (activeConversationSessionId) rememberLastConversation(activeCwd, activeConversationSessionId);
+  }, [activeConversationSessionId, activeCwd, location]);
   const isBlankConversationRoute = isWorkspace && (
     location.pathname === workspaceRoot || location.pathname === `${workspaceRoot}/new`
   );
@@ -184,7 +186,7 @@ export function ProjectsLayout() {
     ? savedAuxiliaryRoute.sessionId ?? savedAuxiliaryRoute.blankKey
     : activeCwd && isAuxiliaryWorkspaceRoute ? readLastConversation(activeCwd) ?? undefined : undefined;
   const fileReferenceScope = activeConversationSessionId
-    ?? (activeCwd && isBlankConversationRoute ? blankComposerDraftKey(activeCwd, location.key) : undefined)
+    ?? (activeCwd && isBlankConversationRoute ? blankComposerKeyForLocation(activeCwd, location) : undefined)
     ?? auxiliaryReferenceScope;
   const supportsFileTree = isWorkspace && !isFilesPage;
   const previewOnLeft = isWorkspace && previewPaneSide === "left";
@@ -222,14 +224,13 @@ export function ProjectsLayout() {
   };
 
   const inspectorResolution = useRef<((allowed: boolean) => void) | null>(null);
-  const { cancel: cancelNavigation } = useGuardedNavigation();
+  useGuardedNavigation();
 
   const cancelWorkspaceExit = useCallback(() => {
     const resolve = inspectorResolution.current;
     inspectorResolution.current = null;
     resolve?.(false);
-    cancelNavigation();
-  }, [cancelNavigation]);
+  }, []);
 
   // The shell owns the only router blocker. Pages register their own exit
   // conditions here, and the shell resolves them in order; React Router only
