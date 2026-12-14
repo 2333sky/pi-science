@@ -169,11 +169,11 @@ describe("WorkspaceCommandPalette", () => {
     ["environments", "Shared environments", "/tools?section=environment"],
   ])("finds the global %s tool command without a project", async (query, label, destination) => {
     renderHarness(null);
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Trigger" }));
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-    const input = within(dialog).getByRole("combobox");
+    const input = await within(dialog).findByRole("combobox");
     fireEvent.change(input, { target: { value: query } });
-    const option = await within(dialog).findByRole("option", { name: label });
+    const option = await within(dialog).findByRole("option", { name: new RegExp(`^${label}( |$)`) });
     expect(within(dialog).queryByRole("option", { name: /Subagents/ })).toBeNull();
     if (query === "capabilities") fireEvent.keyDown(input, { key: "Enter" });
     else fireEvent.click(option);
