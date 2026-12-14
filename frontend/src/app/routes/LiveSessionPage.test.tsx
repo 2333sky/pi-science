@@ -389,7 +389,7 @@ it.each(["", "/new"])("keeps one blank draft across Files and history for /works
   expect(useUiStore.getState().workspaceReferences).toEqual([]);
 
   fireEvent.change(textarea(), { target: { value: "An unsent draft" } });
-  fireEvent.click(screen.getByRole("button", { name: "New research" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New research" }));
   expect(textarea()).toHaveValue("");
   expect(useRuntimeStore.getState().composerDrafts[key]?.value).toBe("An unsent draft");
   expect(useRuntimeStore.getState().createNewSession).not.toHaveBeenCalled();
