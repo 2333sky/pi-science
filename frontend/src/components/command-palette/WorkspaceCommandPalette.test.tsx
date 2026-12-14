@@ -175,8 +175,12 @@ describe("WorkspaceCommandPalette", () => {
     fireEvent.change(input, { target: { value: query } });
     const option = await within(dialog).findByRole("option", { name: new RegExp(`^${label}( |$)`) });
     expect(within(dialog).queryByRole("option", { name: /Subagents/ })).toBeNull();
-    if (query === "capabilities") fireEvent.keyDown(input, { key: "Enter" });
-    else fireEvent.click(option);
+    if (query === "capabilities") {
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    } else {
+      fireEvent.click(option);
+    }
     await waitFor(() => expect(screen.getByTestId("palette-location")).toHaveTextContent(destination));
   });
 
