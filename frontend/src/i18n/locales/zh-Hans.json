@@ -912,6 +912,7 @@
   "settings.mcpPage.paperSearchDescription": "搜索 PubMed、arXiv 和 Crossref，获取可验证的科研文献元数据。",
   "settings.mcpPage.delete": "删除 {{name}}",
   "settings.mcpPage.deleteConfirm": "确定删除 {{name}} 吗？",
+  "settings.mcpPage.deleteEditingConfirm": "确定删除 {{name}} 并关闭其编辑表单吗？未保存的更改将被丢弃。",
   "settings.mcpPage.toolPermissions": "工具使用权限",
   "settings.mcpPage.refreshTools": "刷新工具",
   "settings.mcpPage.permissionFor": "{{name}} 的权限",

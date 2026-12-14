@@ -504,6 +504,87 @@ describe("MCPTab", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
+  describe("deleting connectors while editing", () => {
+    async function mockDeletion(status = 200) {
+      const { connectors } = await (await defaultFetch("/api/mcp/connectors")).json();
+      const [paperSearch] = connectors;
+      let listed = [
+        paperSearch,
+        {
+          ...paperSearch,
+          connector_id: "mcp-second",
+          name: "second",
+          display_name: "Second Server",
+          settings: { ...paperSearch.settings, connector_id: "mcp-second" },
+        },
+      ];
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.startsWith("/api/mcp/connectors/")) {
+          if (status !== 200) return jsonResponse({ error: "Delete failed" }, status);
+          listed = listed.filter((connector) => url !== `/api/mcp/connectors/${connector.connector_id}`);
+          return jsonResponse({ ok: true });
+        }
+        if (url === "/api/mcp/connectors" && (!init?.method || init.method === "GET")) {
+          return jsonResponse({ connectors: listed });
+        }
+        return defaultFetch(input, init);
+      });
+    }
+
+    async function openEditor(dirty: boolean) {
+      renderTab(null);
+      fireEvent.click(await screen.findByRole("button", { name: "Show details for Paper Search" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      if (dirty) fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsaved name" } });
+    }
+
+    it.each([false, true])("closes the editor after deleting its connector (dirty: %s)", async (dirty) => {
+      await mockDeletion();
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
+      await openEditor(dirty);
+
+      fireEvent.click(screen.getByRole("button", { name: "Delete Paper Search" }));
+
+      expect(confirm).toHaveBeenCalledWith("Delete Paper Search and close its editor? Unsaved changes will be discarded.");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Show details for Paper Search" })).not.toBeInTheDocument());
+      expect(screen.queryByRole("heading", { name: "Edit connector" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    });
+
+    it.each([false, true])("preserves the draft if deletion is cancelled or fails (confirmed: %s)", async (confirmed) => {
+      await mockDeletion(500);
+      vi.stubGlobal("confirm", vi.fn(() => confirmed));
+      await openEditor(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Delete Paper Search" }));
+
+      if (confirmed) {
+        expect(await screen.findByText("Delete failed")).toHaveAttribute("role", "alert");
+      } else {
+        expect(fetchMock).not.toHaveBeenCalledWith("/api/mcp/connectors/mcp-paper-search", expect.objectContaining({ method: "DELETE" }));
+      }
+      expect(screen.getByRole("button", { name: "Delete Paper Search" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
+    });
+
+    it("preserves the draft when another connector is deleted", async () => {
+      await mockDeletion();
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
+      await openEditor(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Show details for Second Server" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete Second Server" }));
+
+      expect(confirm).toHaveBeenCalledWith("Delete Second Server?");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Show details for Second Server" })).not.toBeInTheDocument());
+      expect(screen.getByRole("heading", { name: "Edit connector" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
+    });
+  });
+
   it.each([false, true])("preserves advanced settings when editing a connector (change endpoint: %s)", async (changeEndpoint) => {
     const [base] = (await (await defaultFetch("/api/mcp/connectors")).json()).connectors;
     const connector = {

@@ -912,6 +912,7 @@
   "settings.mcpPage.paperSearchDescription": "Search PubMed, arXiv, and Crossref for verifiable scientific literature metadata.",
   "settings.mcpPage.delete": "Delete {{name}}",
   "settings.mcpPage.deleteConfirm": "Delete {{name}}?",
+  "settings.mcpPage.deleteEditingConfirm": "Delete {{name}} and close its editor? Unsaved changes will be discarded.",
   "settings.mcpPage.toolPermissions": "Tool use permissions",
   "settings.mcpPage.refreshTools": "Refresh tools",
   "settings.mcpPage.permissionFor": "Permission for {{name}}",

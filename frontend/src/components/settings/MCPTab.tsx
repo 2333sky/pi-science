@@ -299,12 +299,16 @@ export function MCPTab({ workspaceCwd, active = true }: { workspaceCwd: string |
                     onEdit={() => beginEdit(connector)}
                     onCredentialMutation={(action) => mutate(id, action)}
                     onDelete={() => {
-                      if (window.confirm(t("settings.mcpPage.deleteConfirm", { name: connector.display_name }))) {
-                        void mutate(id, async () => {
-                          await settingsApi.deleteMcp(id);
-                          setSelectedId(null);
-                        });
-                      }
+                      const deletesEditedConnector = editing?.connector_id === id;
+                      const confirmationKey = deletesEditedConnector
+                        ? "settings.mcpPage.deleteEditingConfirm"
+                        : "settings.mcpPage.deleteConfirm";
+                      if (!window.confirm(t(confirmationKey, { name: connector.display_name }))) return;
+                      void mutate(id, async () => {
+                        await settingsApi.deleteMcp(id);
+                        if (deletesEditedConnector) closeForm();
+                        setSelectedId(null);
+                      });
                     }}
                     onSetDecision={(tool, decision) => void mutate(id, async () => {
                       if (workspaceCwd && decision === "inherit") {
