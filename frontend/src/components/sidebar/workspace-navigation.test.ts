@@ -1,13 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { blankComposerDraftKey } from "../../lib/client/session-key";
 import { rememberLastConversation } from "../../lib/conversation/last-conversation";
-import { forgetResearchRoute, readResearchRoute } from "../../lib/conversation/research-return";
-import {
-  rememberLocationAsResearch,
-  resolveResearchReturnTarget,
-  sessionResearchPath,
-  stripRunsSearchParams,
-} from "./workspace-navigation";
+import { forgetResearchRoute, readResearchRoute, rememberLocationAsResearch, sessionResearchPath, stripRunsSearchParams } from "../../lib/conversation/research-return";
+import { resolveResearchReturnTarget } from "./workspace-navigation";
 
 const cwd = "/research/alpha";
 const root = `/workspace/${encodeURIComponent(cwd)}`;
@@ -56,14 +51,13 @@ describe("resolveResearchReturnTarget", () => {
   });
 
   it("restores a saved root blank research with its draft and reference scope", () => {
-    rememberLocationAsResearch(cwd, location(root, "", "root-entry"));
+    rememberLocationAsResearch(cwd, location(root, "?view=runs&focus=x", "root-entry"));
     const key = blankComposerDraftKey(cwd, "root-entry");
-    expect(readResearchRoute(cwd)).toEqual({ cwd, path: root, blankKey: key });
+    expect(readResearchRoute(cwd)).toEqual({ cwd, path: `${root}?focus=x`, blankKey: key });
     expect(resolveResearchReturnTarget(cwd)).toEqual({
-      to: root,
+      to: `${root}?focus=x`,
       state: {
-        workspaceReferenceSource: key,
-        composerDraftSource: key,
+        blankDraftKey: key,
         landingIntent: { kind: "explicit-new", cwd },
       },
       blankKey: key,
@@ -76,8 +70,7 @@ describe("resolveResearchReturnTarget", () => {
     expect(resolveResearchReturnTarget(cwd)).toEqual({
       to: `${root}/new`,
       state: {
-        workspaceReferenceSource: key,
-        composerDraftSource: key,
+        blankDraftKey: key,
         landingIntent: { kind: "explicit-new", cwd },
       },
       blankKey: key,

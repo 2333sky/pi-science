@@ -12,7 +12,7 @@ import type { ResearchStarter } from "../components/conversation/ResearchModePic
 
 const { navigateMock, locationMock } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
-  locationMock: { key: "blank", pathname: "/workspace/w", state: null as { workspaceReferenceSource?: string; composerDraftSource?: string } | null },
+  locationMock: { key: "blank", pathname: "/workspace/w", state: null as { blankDraftKey?: string } | null },
 }));
 
 vi.mock("react-router-dom", () => ({
@@ -576,24 +576,24 @@ describe("useComposer draft identity", () => {
     useRuntimeStore.setState({
       composerDrafts: { [source]: { ...EMPTY_COMPOSER_DRAFT, value: "saved draft" } },
     });
-    locationMock.state = { composerDraftSource: source };
+    locationMock.state = { blankDraftKey: source };
     const { result } = renderDraft("/w", null);
     expect(result.current.input).toBe("saved draft");
-    expect(useRuntimeStore.getState().composerDrafts[blankDraftKey]?.value).toBe("saved draft");
-    expect(useRuntimeStore.getState().composerDrafts[source]).toBeUndefined();
+    expect(useRuntimeStore.getState().composerDrafts[source]?.value).toBe("saved draft");
+    expect(useRuntimeStore.getState().composerDrafts[blankDraftKey]).toBeUndefined();
   });
 
-  it("moves the Files page handoff into the new draft only", () => {
+  it("shares the Files page handoff only with its return draft", () => {
     const source = "/w\0\0files-page";
     const reference = { cwd: "/w", path: "data/a.csv", name: "a.csv", isDir: false };
     const unrelated = { ...reference, conversationKey: "another-session" };
     useUiStore.getState().addWorkspaceReference({ ...reference, conversationKey: source });
     useUiStore.getState().addWorkspaceReference(unrelated);
-    locationMock.state = { workspaceReferenceSource: source };
+    locationMock.state = { blankDraftKey: source };
     const { result } = renderDraft("/w", null);
-    expect(result.current.workspaceReferences).toEqual([{ ...reference, conversationKey: blankDraftKey }]);
+    expect(result.current.workspaceReferences).toEqual([{ ...reference, conversationKey: source }]);
     expect(useUiStore.getState().workspaceReferences).toEqual([
-      { ...reference, conversationKey: blankDraftKey }, unrelated,
+      { ...reference, conversationKey: source }, unrelated,
     ]);
   });
 

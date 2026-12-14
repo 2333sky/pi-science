@@ -135,10 +135,11 @@ export function LiveSessionPage() {
   // Stable so memoized turns are not invalidated on every streamed token.
   const openExecution = useCallback((executionId: string) => {
     const root = `/workspace/${encodeURIComponent(workspaceCwd)}`;
-    const params = new URLSearchParams({ execution: executionId });
+    const params = sessionId ? new URLSearchParams(searchParams) : new URLSearchParams();
+    params.set("execution", executionId);
     if (sessionId) params.set("view", "runs");
     navigate(sessionId ? `${root}/session/${encodeURIComponent(sessionId)}?${params}` : `${root}/runs?${params}`);
-  }, [navigate, sessionId, workspaceCwd]);
+  }, [navigate, searchParams, sessionId, workspaceCwd]);
   const conversationCodeRunner = useMemo(() => ({ cwd: workspaceCwd, sessionId: activeSessionId ?? "scratch", onOpenRun: openExecution }), [workspaceCwd, activeSessionId, openExecution]);
 
   const { suggestions, setSuggestions } = useTurnEffects(working, thread.blocks);

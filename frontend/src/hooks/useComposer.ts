@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { blankComposerDraftKey, sessionKey } from "../lib/client/session-key";
+import { blankComposerKeyForLocation, sessionKey } from "../lib/client/session-key";
 import { useRuntimeStore } from "../lib/agent-runtime";
 import { useUiStore } from "../lib/ui";
 import { apiRequest } from "../lib/client/api";
@@ -15,20 +15,7 @@ import { EMPTY_COMPOSER_DRAFT, inlineWorkspaceReferences, validComposerEntities,
 import { useActiveMessageQuote, useMessageQuoteStore } from "../lib/conversation/message-quote";
 import { composeQuotedPrompt } from "../lib/conversation/quoted-message";
 
-/** Restore a blank research draft when an auxiliary page returns to its
- *  source. The destination is a fresh history entry, so move the saved draft
- *  to the new blank key instead of dropping it with the old entry. */
-function adoptBlankComposerDraft(fromKey: string, toKey: string): boolean {
-  const drafts = useRuntimeStore.getState().composerDrafts;
-  const source = drafts[fromKey];
-  if (!source || fromKey === toKey) return false;
-  const target = drafts[toKey];
-  if (target && (target.value || target.files.length || target.entities.length || target.uploads?.length)) return false;
-  const next = { ...drafts, [toKey]: source };
-  delete next[fromKey];
-  useRuntimeStore.setState({ composerDrafts: next });
-  return true;
-}
+const initializedDrafts = new Set<string>();
 
 /** Keep both drafts reachable if the new session already has a draft. */
 function adoptComposerDraft(cwd: string, blankKey: string, sessionId: string): boolean {
@@ -84,7 +71,7 @@ export function useComposer(params: {
   const sendSteer = useRuntimeStore((s) => s.sendSteer);
   const enqueueMessage = useRuntimeStore((s) => s.enqueueMessage);
   const activeSessionId = useRuntimeStore((s) => s.activeSessionId);
-  const draftKey = conversationKey ? sessionKey(cwd, conversationKey) : blankComposerDraftKey(cwd, location.key);
+  const draftKey = conversationKey ? sessionKey(cwd, conversationKey) : blankComposerKeyForLocation(cwd, location);
   const referenceScope = conversationKey ?? draftKey;
   const { value: input, files, entities } = useRuntimeStore(
     (s) => s.composerDrafts[draftKey] ?? EMPTY_COMPOSER_DRAFT,
@@ -163,18 +150,11 @@ export function useComposer(params: {
     if (adoptedRegionQuestionSession) {
       adoptComposerDraft(cwd, previousContext.draftKey, conversationKey);
     }
-    const referenceSource = (location.state as { workspaceReferenceSource?: string } | null)?.workspaceReferenceSource;
-    if (conversationKey === null && typeof referenceSource === "string" && referenceSource !== draftKey) {
-      useUiStore.getState().moveWorkspaceReferences(cwd, referenceSource, draftKey);
-    }
-    const composerDraftSource = (location.state as { composerDraftSource?: string } | null)?.composerDraftSource;
-    if (conversationKey === null && typeof composerDraftSource === "string" && composerDraftSource !== draftKey) {
-      adoptBlankComposerDraft(composerDraftSource, draftKey);
-    }
     // Other surfaces can supply an initial prompt, but never overwrite a draft.
     const initialDraft = (location.state as { initialDraft?: string } | null)?.initialDraft;
-    if (initialDraft && !useRuntimeStore.getState().composerDrafts[draftKey]) {
-      setInput(initialDraft);
+    if (initialDraft && !initializedDrafts.has(draftKey)) {
+      initializedDrafts.add(draftKey);
+      if (!useRuntimeStore.getState().composerDrafts[draftKey]) setInput(initialDraft);
     }
   }, [activeSessionId, conversationKey, cwd, draftKey, location.state, setInput]);
 
