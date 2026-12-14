@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request, responseError } from "../../../lib/client/http";
 import type { CitationInlineStyle } from "../../../lib/settings/settings-types";
+import { SettingsRow } from "../SettingsRow";
 import { SettingsSelectMenu } from "../SettingsSelectMenu";
 
 /** Server-persisted inline citation style. Like the verification switch it
@@ -21,20 +22,21 @@ export function CitationInlineStyleSettings({ style, onSaved }: { style: Citatio
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setSaving(false); }
   };
   const label = t("settings.citationInlineStyle.title");
-  return <section aria-label={label} className="space-y-3">
-    <h3 className="text-ui-body font-medium text-text">{label}</h3>
-    <p className="text-ui-caption leading-relaxed text-muted">{t("settings.citationInlineStyle.description")}</p>
-    <SettingsSelectMenu
-      ariaLabel={label}
-      value={style}
-      disabled={saving}
-      variant="compact"
-      options={[
-        { value: "number", label: t("settings.citationInlineStyle.number"), hint: t("settings.citationInlineStyle.numberHint") },
-        { value: "identifier", label: t("settings.citationInlineStyle.identifier"), hint: t("settings.citationInlineStyle.identifierHint") },
-      ]}
-      onSelect={(next) => void save(next)}
-    />
+  return <>
+    <SettingsRow label={label}>
+      <SettingsSelectMenu
+        ariaLabel={label}
+        value={style}
+        disabled={saving}
+        variant="settings"
+        className="settings-row-field"
+        options={[
+          { value: "number", label: t("settings.citationInlineStyle.number"), hint: t("settings.citationInlineStyle.numberHint") },
+          { value: "identifier", label: t("settings.citationInlineStyle.identifier"), hint: t("settings.citationInlineStyle.identifierHint") },
+        ]}
+        onSelect={(next) => void save(next)}
+      />
+    </SettingsRow>
     {error && <p role="alert" className="text-ui-caption text-error-text">{error}</p>}
-  </section>;
+  </>;
 }

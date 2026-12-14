@@ -13,7 +13,7 @@ export interface SettingsSelectOption {
   hint?: string;
 }
 
-type SettingsSelectVariant = "row" | "field" | "compact";
+type SettingsSelectVariant = "row" | "field" | "compact" | "settings";
 
 /** Design cap for the menu; Astryx clamps further to the available viewport space. */
 const MENU_MAX_BLOCK = 22 * 16;
@@ -30,6 +30,7 @@ const TRIGGER_CLASSES: Record<SettingsSelectVariant, string> = {
   row: TRIGGER_ROW,
   field: TRIGGER_FIELD,
   compact: TRIGGER_COMPACT,
+  settings: "settings-field text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent aria-expanded:border-accent",
 };
 
 /** Select menu backed by Astryx DropdownMenu and DropdownMenuRadioGroup/RadioItem.

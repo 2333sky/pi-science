@@ -102,26 +102,25 @@ export function NativeModelSettings({ onConfigReload }: { onConfigReload?: () =>
   const revision = configuration.data?.revision;
   const canConnect = revision !== undefined && !configuration.error && Boolean(catalog.data) && !catalog.error;
   return <div className="space-y-5">
-    <header className="flex items-start justify-between gap-4">
-      <p className="text-ui-caption text-muted">{t("settings.native.scope")}</p>
-    </header>
     {(catalog.isPending || configuration.isPending) && <p role="status">{t("common.loading")}</p>}
     {(catalog.error || configuration.error) && <p role="alert" className="text-ui-caption text-error-text">{catalog.error?.message ?? configuration.error?.message}<button className={`${button} ml-2`} onClick={() => void refresh()}>{t("settings.redesign.retryLoad")}</button></p>}
     {notice && <p role="status" className="text-ui-caption text-muted">{notice}</p>}
     {issues.length > 0 && <div className="space-y-2" role="alert">{issues.map((issue) => <div key={issue.provider.id} className="flex flex-wrap items-center gap-2 text-ui-caption text-warn-text"><span>{issue.provider.name}: {t(`settings.native.error.${issue.code}`)}</span>{issue.candidates ? <button className={button} disabled={refreshing} onClick={() => void review(issue)}>{t("settings.native.reviewChanges")}</button> : issue.code === "revision_conflict" ? <button className={button} disabled={refreshing} onClick={() => void refresh()}>{t("settings.redesign.retryLoad")}</button> : <button className={button} disabled={refreshing} onClick={() => void refreshModels([issue.provider.id])}>{t("settings.native.retryFailed")}</button>}</div>)}</div>}
 
-    <section aria-labelledby="connected-services-title" className="space-y-3.5">
+    <section aria-labelledby="connected-services-title" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-card">
-        <h3 id="connected-services-title" className="text-ui-body font-semibold tracking-[-0.015em] text-text">{t("settings.connections.myServices")}</h3>
+        <h3 id="connected-services-title" className="settings-section-heading">{t("settings.connections.myServices")}</h3>
         {connected.length > 0 && <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-          <label className="flex h-10 min-w-40 max-w-80 flex-1 items-center gap-2 rounded-input border border-border bg-surface-raised px-3 shadow-sm transition-[border-color,box-shadow] duration-fast ease-standard focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15"><Search size={15} className="shrink-0 text-muted" /><input className="min-w-0 flex-1 bg-transparent text-ui-label text-text outline-none placeholder:text-muted/75" aria-label={t("settings.redesign.searchModels")} placeholder={t("settings.redesign.searchModels")} value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />{search && <button type="button" className={iconButton} aria-label={t("settings.native.clearSearch")} onClick={() => { setSearch(""); setPage(0); }}><X size={14} /></button>}</label>
-          <button type="button" className="grid h-10 w-10 shrink-0 place-items-center rounded-input border border-border bg-surface-raised text-muted shadow-sm transition-colors hover:border-strong hover:bg-surface-hover hover:text-text disabled:opacity-40" aria-label={t("settings.native.refresh")} title={t("settings.native.refresh")} disabled={refreshing} onClick={() => void refreshModels()}><RefreshCw size={15} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} /></button>
-          <button className={`${primary} h-10 shrink-0 shadow-sm`} disabled={!canConnect} onClick={() => setDialog({ kind: "connect", revision: revision! })}><PlugZap size={14} className="mr-1.5 inline" />{t("settings.models.connect")}</button>
+          <label className="settings-field flex max-w-80 flex-[1_1_10rem] items-center gap-2 transition-[border-color,box-shadow] duration-fast ease-standard focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15"><Search size={15} className="shrink-0 text-muted" /><input className="min-w-0 flex-1 bg-transparent text-ui-label text-text outline-none placeholder:text-muted/75" aria-label={t("settings.redesign.searchModels")} placeholder={t("settings.redesign.searchModels")} value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />{search && <button type="button" className={iconButton} aria-label={t("settings.native.clearSearch")} onClick={() => { setSearch(""); setPage(0); }}><X size={14} /></button>}</label>
+          <button type="button" className="settings-control grid w-11 shrink-0 place-items-center rounded-input border border-border text-muted md:w-9 transition-colors hover:border-strong hover:bg-surface-hover hover:text-text disabled:opacity-40" aria-label={t("settings.native.refresh")} title={t("settings.native.refresh")} disabled={refreshing} onClick={() => void refreshModels()}><RefreshCw size={15} className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} /></button>
+          <button className={`${primary} settings-control shrink-0`} disabled={!canConnect} onClick={() => setDialog({ kind: "connect", revision: revision! })}><PlugZap size={14} className="mr-1.5 inline" />{t("settings.models.connect")}</button>
         </div>}
       </div>
-      {canConnect && connected.length === 0 && <div className="settings-studio-card rounded-card px-6 py-12 text-center"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-card bg-accent-soft text-accent"><PlugZap size={20} /></div><p className="text-ui-body font-semibold text-text">{t("settings.models.emptyTitle")}</p><p className="mx-auto mt-1.5 max-w-[44ch] text-ui-caption leading-relaxed text-muted">{t("settings.models.emptyDescription")}</p><button className={`${primary} mt-5 shadow-sm`} onClick={() => setDialog({ kind: "connect", revision: revision! })}>{t("settings.models.connectService")}</button></div>}
+      {canConnect && connected.length === 0 && <div className="settings-studio-card rounded-card px-6 py-12 text-center"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-card bg-accent-soft text-accent"><PlugZap size={20} /></div><p className="text-ui-body font-semibold text-text">{t("settings.models.emptyTitle")}</p><p className="mx-auto mt-1.5 max-w-[44ch] text-ui-caption leading-relaxed text-muted">{t("settings.models.emptyDescription")}</p><button className={`${primary} settings-control mt-5`} onClick={() => setDialog({ kind: "connect", revision: revision! })}>{t("settings.models.connectService")}</button></div>}
       {connected.length > 0 && !providers.length && <p className="text-ui-caption text-muted">{t("settings.redesign.noMatchingModels")}</p>}
-      {providers.slice(currentPage * 20, (currentPage + 1) * 20).map((provider) => <ServiceCard key={provider.id} provider={provider} search={search} open={Boolean(expanded[provider.id])} onToggle={() => setExpanded((v) => ({ ...v, [provider.id]: !v[provider.id] }))} onDialog={(kind) => { document.querySelector<HTMLElement>(`[data-provider-actions="${CSS.escape(provider.id)}"]`)?.focus(); setDialog({ kind, provider }); }} />)}
+      <div className="divide-y divide-faint border-y border-faint">
+        {providers.slice(currentPage * 20, (currentPage + 1) * 20).map((provider) => <ServiceCard key={provider.id} provider={provider} search={search} open={Boolean(expanded[provider.id])} onToggle={() => setExpanded((v) => ({ ...v, [provider.id]: !v[provider.id] }))} onDialog={(kind) => { document.querySelector<HTMLElement>(`[data-provider-actions="${CSS.escape(provider.id)}"]`)?.focus(); setDialog({ kind, provider }); }} />)}
+      </div>
       {providers.length > 20 && <div className="flex gap-2"><button className={button} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("settings.redesign.previousPage")}</button><button className={button} disabled={(currentPage + 1) * 20 >= providers.length} onClick={() => setPage(currentPage + 1)}>{t("settings.redesign.nextPage")}</button></div>}
     </section>
     {dialog?.kind === "connect" && <ConnectModelService providers={catalog.data?.providers ?? []} revision={dialog.revision} onClose={() => setDialog(null)} onSaved={committed} onFailure={failed} />}
@@ -140,13 +139,13 @@ function ServiceCard({ provider, search, open, onToggle, onDialog }: ServiceCard
   const regionId = `models-${provider.id}`;
   const query = search.toLowerCase();
   const models = `${provider.name} ${provider.id}`.toLowerCase().includes(query) ? provider.models : provider.models.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(query));
-  return <section className="settings-studio-card overflow-hidden rounded-card transition-[border-color,box-shadow] duration-fast ease-standard hover:border-strong">
-    <div className="flex items-center gap-3 px-4 py-3.5">
+  return <section className="min-w-0">
+    <div className="flex items-center gap-2 py-3.5 sm:gap-3">
       <button className={iconButton} aria-label={provider.name} aria-expanded={open} {...(open ? { "aria-controls": regionId } : {})} onClick={onToggle}><ChevronRight size={15} className={`transition-transform duration-fast ease-standard ${open ? "rotate-90" : ""}`} /></button>
       <span aria-hidden="true" className={`grid h-10 w-10 shrink-0 place-items-center rounded-input text-ui-label font-semibold ring-1 ring-inset ${ready ? "bg-accent-soft/70 text-accent ring-accent/15" : "bg-warn/10 text-warn-text ring-warn/20"}`}>{initials(provider.name)}</span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <p className="min-w-0 break-words text-ui-body font-semibold text-text">{provider.name}</p>
+          <p className="min-w-0 text-sm font-semibold text-text [overflow-wrap:anywhere]">{provider.name}</p>
           <span className="text-ui-caption text-muted">{t(provider.authentication.source === "oauth" ? "settings.connections.subscription" : provider.source === "user" ? "settings.connections.customApi" : "settings.connections.api")}</span>
           {provider.authentication.source !== "oauth" && <span className="text-ui-caption text-muted">· {t(`settings.native.source.${provider.authentication.source}`)}{provider.authentication.environment_variable ? `: ${provider.authentication.environment_variable}` : ""}</span>}
         </div>
@@ -168,7 +167,7 @@ function ServiceCard({ provider, search, open, onToggle, onDialog }: ServiceCard
             type="button"
             data-provider-actions={provider.id}
             aria-label={t("settings.connections.actions", { name: provider.name })}
-            className="min-h-9 min-w-9 rounded-input text-muted transition-colors hover:bg-surface-hover hover:text-text"
+            className="settings-control min-w-11 rounded-input text-muted md:min-w-9 transition-colors hover:bg-surface-hover hover:text-text"
           >
             <Ellipsis className="mx-auto" size={18} />
           </button>
@@ -185,9 +184,9 @@ function ServiceCard({ provider, search, open, onToggle, onDialog }: ServiceCard
           ))}
       </DropdownMenu>
     </div>
-    {provider.config?.baseUrl && <div className="flex min-w-0 items-center gap-2 pb-2.5 pl-14 pr-4"><code className="min-w-0 truncate font-mono text-ui-meta text-muted">{provider.config.baseUrl}</code><CopyEndpoint url={provider.config.baseUrl} /></div>}
-    {provider.authentication.restart_required && <p className="pb-2.5 pl-14 pr-4 text-ui-caption text-muted">{t("settings.native.restart")}</p>}
-    {open && <div id={regionId} role="region" aria-label={`${provider.name} ${t("settings.models.models")}`} className="border-t border-faint bg-surface/50"><ModelTable key={search} models={models} /><p className="border-t border-faint px-4 py-3 text-ui-caption text-muted">{t("settings.native.capabilitySource")}</p></div>}
+    {provider.config?.baseUrl && <div className="flex min-w-0 items-center gap-2 pb-2.5 pl-11"><code className="min-w-0 truncate font-mono text-ui-meta text-muted">{provider.config.baseUrl}</code><CopyEndpoint url={provider.config.baseUrl} /></div>}
+    {provider.authentication.restart_required && <p className="pb-2.5 pl-11 text-ui-caption text-muted">{t("settings.native.restart")}</p>}
+    {open && <div id={regionId} role="region" aria-label={`${provider.name} ${t("settings.models.models")}`} className="border-t border-faint"><ModelTable key={search} models={models} /><p className="border-t border-faint px-4 py-3 text-ui-caption text-muted">{t("settings.native.capabilitySource")}</p></div>}
   </section>;
 }
 

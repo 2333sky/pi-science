@@ -477,8 +477,198 @@
     background: radial-gradient(520px 260px at 50% 42%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 72%);
   }
 
-  .settings-studio-canvas {
-    background: var(--surface);
+  .settings-frame {
+    --settings-navigation-surface: color-mix(in srgb, var(--sidebar) 72%, var(--surface-inset));
+    --settings-content-surface: var(--surface);
+    --settings-divider: var(--border-faint);
+    --settings-control-surface: var(--surface-2);
+    --settings-selection-surface: var(--accent-soft);
+    --settings-selection-text: var(--link);
+    --settings-inset: var(--space-card);
+    --settings-control-height: 2.75rem;
+    --settings-header-height: 5rem;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    background: var(--settings-content-surface);
+  }
+
+  .settings-navigation {
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 0 0.875rem 1rem;
+    background: var(--settings-navigation-surface);
+  }
+
+  .settings-navigation-header {
+    display: flex;
+    min-height: var(--settings-header-height);
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 0.75rem;
+  }
+
+  .settings-nav-group:not(:first-child) {
+    margin-top: 1rem;
+  }
+
+  .settings-nav-label {
+    padding: 0 0.75rem 0.375rem;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  .settings-nav-tab {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: 2.75rem;
+    margin-bottom: 0.125rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    transition: background-color 120ms, color 120ms;
+  }
+
+  .settings-nav-tab:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .settings-nav-tab[aria-selected="true"] {
+    background: var(--settings-selection-surface);
+    color: var(--settings-selection-text);
+    font-weight: 600;
+  }
+
+  .settings-nav-tab:focus-visible,
+  .settings-panel:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .settings-panel {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    scroll-padding-block: calc(var(--settings-header-height) + 0.5rem) 1rem;
+  }
+
+  .settings-panel-header {
+    position: sticky;
+    z-index: 10;
+    top: 0;
+    display: flex;
+    min-height: var(--settings-header-height);
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem var(--settings-inset);
+    background: var(--settings-content-surface);
+    border-bottom: 1px solid var(--settings-divider);
+  }
+
+  .settings-panel-title {
+    color: var(--text);
+    font-size: 1.25rem;
+    line-height: 1.625rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-panel-scope {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin-top: 0.125rem;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  .settings-panel-content {
+    padding: 1.5rem var(--settings-inset) 2rem;
+  }
+
+  .settings-section-heading {
+    color: var(--text);
+    font-size: 1rem;
+    line-height: 1.375rem;
+    font-weight: 600;
+  }
+
+  .settings-section-list > .settings-row + .settings-row,
+  .settings-section-list > .settings-list-item + .settings-list-item {
+    border-top: 1px solid var(--settings-divider);
+  }
+
+  .settings-row-field {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .settings-control {
+    min-height: var(--settings-control-height, 2.75rem);
+  }
+
+  .settings-field {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--settings-control-height);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    padding-inline: 0.75rem;
+    background: var(--settings-control-surface);
+    color: var(--text);
+    font-size: 0.875rem;
+  }
+
+  .settings-field:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .settings-field:disabled {
+    opacity: 0.55;
+  }
+
+  @media (min-width: 768px) {
+    .settings-frame {
+      --settings-inset: clamp(2rem, 3vw, 2.5rem);
+      --settings-control-height: 2.25rem;
+      --settings-header-height: 5.5rem;
+    }
+
+    .settings-navigation {
+      flex: 0 0 14rem;
+      padding-inline: 0.625rem;
+      border-inline-end: 1px solid var(--settings-divider);
+    }
+
+    .settings-nav-tab {
+      min-height: var(--settings-control-height);
+      font-size: 0.8125rem;
+      padding-inline: 0.625rem;
+    }
+
+    .settings-panel-title {
+      font-size: 1.5rem;
+      line-height: 2rem;
+    }
+
+    .settings-row-field {
+      width: 17rem;
+    }
   }
 
   .settings-studio-card {

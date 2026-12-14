@@ -30,7 +30,9 @@ it("saves switches without resending or exposing a configured key", async () => 
   expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
   expect(screen.getByLabelText("API key")).toHaveValue("");
   fireEvent.click(checkbox);
-  await screen.findByText("Settings saved");
+  await waitFor(() => expect(checkbox).toBeEnabled());
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(screen.queryByText("Settings saved")).not.toBeInTheDocument();
   expect(writes).toEqual([{ search_enabled: false, fetch_enabled: true, provider: "brave" }]);
 });
 it("replaces and removes the selected provider key", async () => {

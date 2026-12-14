@@ -177,6 +177,49 @@ examples. Memory and Runs use WorkspacePage, shared control styles, and the
 same surface and typography tokens for lists and details. Each page owns its
 workflow and record structure.
 
+## Settings
+
+Settings uses one floating Astryx Dialog and one active page. At 768 px and
+above, the window is at most 1000 px wide, with a 224 px navigation column,
+32–40 px content insets, and a 24 px page title. The navigation and page may
+scroll independently. A solid sticky header keeps the page title, configuration
+scope, and close action in view. Title and content share the same inset.
+Below 768 px the same dialog opens as a full-screen sheet with a separate
+navigation view. Keep draft state mounted across the breakpoint and move focus
+to the visible menu or page when navigating on mobile.
+
+Group the eight pages in scanning order: Preferences (General, Status display),
+Research & AI (Model connections, Agent behavior, Research memory),
+Connections (Web access, Network access rules), and Compute. Keep the Settings
+section IDs and old Research tools redirects stable. Scope labels describe where
+the values are stored, including the device, all projects, the current project,
+or the server working directory.
+
+Use `Section` with plain content for independent groups, list content for rows
+with quiet separators, and card content for surfaces that need an independent
+edge. Keep previews self-contained. Existing Research tools managers can opt
+into their card treatment. Use 16 px section headings, 14 px labels, and
+12–13 px supporting text. Standard rows are at least 56 px high. Desktop
+fields are 36 px high and share a right edge. On narrow sheets, fields stack and
+interactive targets retain their mobile size. The Settings palette refers to
+the existing sidebar, surface, divider, control, and accent tokens in both
+themes. Selected navigation uses a single cobalt tint and a foreground with
+sufficient contrast.
+
+Leave the ordinary autosave state visually quiet. Show pending drafts, actionable
+errors, and acknowledgements for explicit changes such as credentials. Preserve
+security implications, storage scope, validation errors, and control labels.
+Use the native field label for inputs and accessible names for dropdowns,
+switches, and icon actions.
+
+Run `settings-matrix.spec.ts` against the Playwright fixture build to capture all
+eight pages at 1280×800, 1440×900, and 1920×1080 in English and Simplified
+Chinese, in light and dark themes. Review the dialog and scrolled views from
+both revisions. Check title and control alignment, wrapping, role and focus
+behavior, and the distinction between editable rules and operator defaults.
+The automated overflow and accessibility checks accompany the design review.
+Run `settings.spec.ts` for mobile navigation, breakpoint continuity, and saves.
+
 ## Scientific and document surfaces
 
 Composer and Inspector geometry, scientific data colors, document Paper Palette,

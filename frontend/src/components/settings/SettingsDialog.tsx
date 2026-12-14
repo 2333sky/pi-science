@@ -1,11 +1,10 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useRuntimeStore } from "../../lib/agent-runtime";
 import { useUiStore } from "../../lib/ui";
 import { Dialog } from "../ui/Dialog";
-import { IconButton } from "../ui/Icon";
+import { SettingsFrame, SettingsLoading } from "./SettingsFrame";
 import { loadSettingsContent } from "./settings-loading";
 import { SettingsDraftProvider } from "./settings-draft";
 
@@ -22,6 +21,7 @@ const SettingsContent = lazy(() => loadSettingsContent().then((m) => ({ default:
 export function SettingsDialog() {
   const { t } = useTranslation();
   const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const mobileMenuOpen = useUiStore((s) => s.settingsMobileMenuOpen);
   const settingsScope = useUiStore((s) => s.settingsScope);
   const closeSettings = useUiStore((s) => s.closeSettings);
   const pendingInteraction = useRuntimeStore((s) => s.pendingInteraction);
@@ -38,26 +38,9 @@ export function SettingsDialog() {
   };
 
   const fallback = (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="flex w-14 shrink-0 flex-col border-r border-faint bg-sidebar px-2.5 pt-panel pb-panel md:w-[248px] md:px-3.5 md:pt-5 md:pb-3" />
-      <div className="settings-page settings-scroll settings-studio-canvas min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col md:px-8">
-          <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-card border-b border-faint bg-surface/90 px-card py-panel backdrop-blur-md md:px-0 md:py-5">
-            <h1 className="text-[20px] font-semibold leading-7 tracking-[-0.02em] text-text">{t("nav.settings")}</h1>
-            <IconButton
-              icon={X}
-              label={t("common.close")}
-              size="standard"
-              className="h-8 w-8 rounded-full border border-border/60 bg-surface-raised hover:bg-surface-hover"
-              onClick={closeSettings}
-            />
-          </header>
-          <div className="flex min-h-0 flex-1 items-center justify-center px-card py-card text-sm text-muted md:px-6 md:py-6">
-            {t("common.loading")}
-          </div>
-        </div>
-      </div>
-    </div>
+    <SettingsFrame title={t("nav.settings")} mobileMenuOpen={mobileMenuOpen} onClose={closeSettings}>
+      <SettingsLoading />
+    </SettingsFrame>
   );
 
   const body = settingsOpen ? (
@@ -75,7 +58,7 @@ export function SettingsDialog() {
         isOpen={settingsOpen}
         onOpenChange={handleOpenChange}
         aria-label={t("nav.settings")}
-        width={isNarrow ? "100vw" : "min(1040px, calc(100vw - 40px))"}
+        width={isNarrow ? "100vw" : "min(1000px, calc(100vw - 40px))"}
         maxHeight={isNarrow ? "100dvh" : "min(88vh, 880px)"}
         position={isNarrow ? { bottom: 0, start: 0, end: 0 } : undefined}
         style={isNarrow ? { height: "100dvh", maxWidth: "100vw" } : undefined}

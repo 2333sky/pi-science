@@ -7,7 +7,7 @@ export function SubagentSettings({ workspaceCwd }: { workspaceCwd: string | null
   const { t } = useTranslation();
   const agentsRead = useQuery({ ...subagentsQuery(workspaceCwd ?? "", t("settings.subagents.loadError")), enabled: Boolean(workspaceCwd) });
   return (
-    <Section title={t("settings.subagents.title")}>
+    <Section variant="card" title={t("settings.subagents.title")}>
       <p className="text-ui-caption leading-relaxed text-muted">{t(workspaceCwd ? "settings.subagents.coreDescription" : "settings.subagents.workspaceRequired")}</p>
       {workspaceCwd && <>
         <details className="mt-3"><summary className="cursor-pointer text-ui-label text-muted">{t("settings.consistency.configurationGuide")}</summary><pre className="mt-3 overflow-x-auto rounded-input bg-surface-2 p-3 text-ui-meta text-text">{".pi/agents/reviewer.md\n\n---\nname: reviewer\ndescription: Review scientific evidence\nexecution_scope: workspace\n---\nReview the evidence and explain its limitations."}</pre></details>

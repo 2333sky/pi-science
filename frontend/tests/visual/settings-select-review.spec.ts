@@ -18,7 +18,7 @@ async function expectMenuGeometry(page: Page, trigger: Locator, menu: Locator) {
   }).toPass({ timeout: 5000 });
 }
 
-test("settings select menus align with their triggers and dismiss one another", async ({ page }, info) => {
+test("settings selects align with their triggers and dismiss by click or Escape", async ({ page }, info) => {
   test.skip(!["desktop-light", "desktop-dark", "mobile"].includes(info.project.name));
   await page.goto("/settings");
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -30,8 +30,9 @@ test("settings select menus align with their triggers and dismiss one another", 
   const languageMenu = page.getByRole("menu", { name: "Language", exact: true });
   await expect(languageMenu).toBeVisible();
   await expectMenuGeometry(page, language, languageMenu);
-  await layout.click();
+  await dialog.getByRole("heading", { level: 1 }).click();
   await expect(languageMenu).not.toBeVisible();
+  await layout.click();
   const layoutMenu = page.getByRole("menu", { name: "File tree position", exact: true });
   await expect(layoutMenu).toBeVisible();
   await expectMenuGeometry(page, layout, layoutMenu);

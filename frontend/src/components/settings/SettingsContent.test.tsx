@@ -93,51 +93,26 @@ describe("SettingsContent", () => {
     expect(screen.getByRole("tab", { name: "General & appearance" })).toHaveAttribute("aria-selected", "true");
     const panel = screen.getByRole("tabpanel", { name: "General & appearance" });
     expect(panel).toHaveAttribute("aria-labelledby", "settings-tab-general");
-    expect(panel.querySelector(":scope > div > div")).toHaveClass("md:px-0");
-    expect(panel.querySelector(":scope > div > div")).not.toHaveClass("md:px-6");
+    expect(panel).toHaveAttribute("tabindex", "0");
   });
 
-  it("marks the active tab with the selected surface and the rest with hover surfaces", async () => {
+  it("groups the eight settings pages in navigation order and keeps capability managers out", async () => {
     renderContent(null);
     const nav = await screen.findByRole("tablist", { name: "Settings" });
-    expect(nav).toHaveClass("gap-1");
-    const general = screen.getByRole("tab", { name: "General & appearance" });
-    const models = screen.getByRole("tab", { name: "Model connections" });
-    expect(general).toHaveClass("bg-surface-selected");
-    expect(models).not.toHaveClass("bg-surface-selected");
-    expect(models).toHaveClass("hover:bg-surface-hover");
+    const tabs = within(nav).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "General & appearance", "Status display", "Model connections", "Agent behavior",
+      "Research memory", "Web access", "Network access rules", "Compute resources",
+    ]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    for (const tab of tabs.slice(1)) expect(tab).toHaveAttribute("aria-selected", "false");
   });
 
-  it("renders the studio control-center sidebar chrome with distinct outline icons", async () => {
+  it("places the desktop close control inside the active panel header", async () => {
     renderContent(null);
-    const nav = await screen.findByRole("tablist", { name: "Settings" });
-    const aside = nav.closest("aside");
-    if (!aside) throw new Error("settings aside not found");
-    expect(aside).toHaveClass("flex-1", "px-3", "md:w-[248px]", "md:px-3.5", "md:py-5");
-    expect(screen.getByRole("heading", { name: "Settings" })).toHaveClass("font-semibold", "text-text");
-    const general = screen.getByRole("tab", { name: "General & appearance" });
-    expect(general).toHaveClass("h-11", "w-full", "rounded-card", "px-3", "md:h-9", "md:rounded-input", "md:gap-2.5");
-    expect(general).toHaveClass("bg-surface-selected", "text-text");
-    expect(screen.getByRole("tab", { name: "Network access rules" })).toHaveClass("hover:bg-surface-hover");
-    expect(screen.queryByRole("tab", { name: "Skills" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "MCP connectors" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Project environment" })).not.toBeInTheDocument();
-    // Every nav item uses a different outline icon (distinct svg content).
-    const icons = screen.getAllByRole("tab").map((tab) => tab.querySelector("svg")?.innerHTML ?? null);
-    expect(icons.every(Boolean)).toBe(true);
-    expect(new Set(icons).size).toBe(screen.getAllByRole("tab").length);
-  });
-
-  it("moves the close control into the content header, outside the sidebar", async () => {
-    renderContent(null);
-    const close = (await screen.findAllByLabelText("Close")).at(-1)!;
-    const header = close.closest("header");
-    if (!header) throw new Error("close button is not inside a header");
-    expect(header).toHaveClass("sticky", "top-0");
-    const aside = screen.getByRole("tablist", { name: "Settings" }).closest("aside");
-    expect(aside?.contains(close)).toBe(false);
-    // 32px circular close button in the sticky studio header.
-    expect(close).toHaveClass("h-8", "w-8", "rounded-full", "hover:bg-surface-hover");
+    const panel = await screen.findByRole("tabpanel");
+    const close = within(panel).getByRole("button", { name: "Close" });
+    expect(close.closest("header")).toContainElement(within(panel).getByRole("heading", { level: 1 }));
   });
 
   it("persists the selected conversation order and file-tree position", async () => {
@@ -174,6 +149,8 @@ describe("SettingsContent", () => {
     renderContent("/lab/project");
     await screen.findByRole("tablist", { name: "Settings" });
     expect(screen.getByText("This device")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Status display" }));
+    expect(screen.getByText("All projects")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Network access rules" }));
     expect(screen.getByText("All projects")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Compute resources" }));
@@ -194,9 +171,8 @@ describe("SettingsContent", () => {
     const general = screen.getByRole("tab", { name: "General & appearance" });
     general.focus();
     fireEvent.keyDown(nav, { key: "ArrowDown" });
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Model connections" })).toHaveAttribute("aria-selected", "true"));
-    // Keyboard navigation moves focus into the newly activated tab.
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Model connections" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Status display" })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Status display" })).toHaveFocus());
     fireEvent.keyDown(nav, { key: "End" });
     await waitFor(() => expect(screen.getByRole("tab", { name: "Compute resources" })).toHaveAttribute("aria-selected", "true"));
     fireEvent.keyDown(nav, { key: "ArrowUp" });

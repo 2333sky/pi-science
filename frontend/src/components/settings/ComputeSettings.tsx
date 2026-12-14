@@ -15,6 +15,8 @@ import { useTranslation } from "react-i18next";
 import { apiRequest } from "../../lib/client/api";
 import { cn } from "../../lib/ui";
 import { queryClient } from "../../lib/client/query-client";
+import { Section } from "./Section";
+import { SettingsRow } from "./SettingsRow";
 import { SettingsSelectMenu } from "./SettingsSelectMenu";
 
 type AuthMethod = "key" | "password";
@@ -60,7 +62,7 @@ const EMPTY_FORM: ComputeForm = {
   password: "",
 };
 
-const fieldClass = "min-h-10 w-full rounded-input border border-border bg-surface-2 px-3 text-ui-label text-text outline-none transition-colors placeholder:text-muted/60 focus:border-accent focus:ring-1 focus:ring-accent/25";
+const fieldClass = "settings-field placeholder:text-muted";
 
 function ProbeDetails({ result }: { result: ProbeResult }) {
   const { t } = useTranslation();
@@ -200,152 +202,121 @@ export function ComputeSettings({ workspaceCwd }: ComputeSettingsProps) {
     }
   };
 
-  if (loading) return <div className="py-4 text-sm text-muted">{t("common.loading")}</div>;
+  if (loading) return <div role="status" className="text-sm text-muted">{t("common.loading")}</div>;
 
   return (
-    <section className="space-y-5">
-      <div className="overflow-hidden rounded-card border border-faint bg-surface-2/40 pb-3">
-        <div className="flex items-center border-b border-faint px-4 py-3">
-          <h3 className="text-[13px] font-semibold text-text">{t("settings.computePage.connection")}</h3>
-        </div>
-
-        <div className="divide-y divide-faint">
-          <label className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-            <span className="text-[13px] font-medium text-text">{t("settings.computePage.label")}</span>
-            <span className="w-56 max-w-[62%] shrink-0">
-              <input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={t("settings.computePage.labelPlaceholder")} className={fieldClass} />
-            </span>
-          </label>
-          <label className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-            <span className="text-[13px] font-medium text-text">{t("settings.computePage.hostname")}</span>
-            <span className="w-56 max-w-[62%] shrink-0">
-              <input value={form.host} onChange={(event) => setForm({ ...form, host: event.target.value })} placeholder="compute.example.org" className={cn(fieldClass, "font-mono")} />
-            </span>
-          </label>
-          <label className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-            <span className="text-[13px] font-medium text-text">{t("settings.computePage.user")}</span>
-            <span className="w-56 max-w-[62%] shrink-0">
-              <input value={form.user} onChange={(event) => setForm({ ...form, user: event.target.value })} placeholder={t("settings.computePage.userPlaceholder")} className={fieldClass} />
-            </span>
-          </label>
-          <label className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-            <span className="text-[13px] font-medium text-text">{t("settings.computePage.port")}</span>
-            <span className="w-56 max-w-[62%] shrink-0">
-              <input type="number" min={1} max={65535} value={form.port} onChange={(event) => setForm({ ...form, port: Number(event.target.value) })} className={cn(fieldClass, "font-mono")} />
-            </span>
-          </label>
-          <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-            <span className="text-[13px] font-medium text-text">{t("settings.computePage.scheduler")}</span>
-            <span className="w-56 max-w-[62%] shrink-0">
-              <SettingsSelectMenu
-                variant="field"
-                ariaLabel={t("settings.computePage.scheduler")}
-                value={form.scheduler}
-                options={[
-                  { value: "", label: t("settings.computePage.directSsh") },
-                  { value: "slurm", label: "Slurm" },
-                ]}
-                onSelect={(next) => setForm({ ...form, scheduler: next })}
-              />
-            </span>
-          </div>
-          <div role="group" aria-label={t("settings.computePage.authMethod")} className="flex min-h-14 min-w-0 items-center justify-between gap-3 px-4 py-2">
-            <span className="shrink-0 text-[13px] font-medium text-text">{t("settings.computePage.authMethod")}</span>
-            <div className="flex w-56 max-w-[62%] shrink-0 gap-1.5">
-              {(["key", "password"] as const).map((method) => (
-                <button key={method} type="button" onClick={() => setForm({ ...form, auth_method: method })} aria-pressed={form.auth_method === method} className={cn("flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-input border px-2 text-ui-caption transition-colors", form.auth_method === method ? "border-accent bg-accent/10 text-text" : "border-border bg-surface-2 text-muted hover:text-text")}>
-                  {method === "key" ? <KeyRound size={13} /> : <LockKeyhole size={13} />}
-                  {t(`settings.computePage.${method === "key" ? "sshKey" : "password"}`)}
-                </button>
-              ))}
-            </div>
-          </div>
-          {form.auth_method === "key" ? (
-            <label className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-              <span className="text-[13px] font-medium text-text">{t("settings.computePage.identityFile")}</span>
-              <span className="w-56 max-w-[62%] shrink-0">
-                <input value={form.identity_file} onChange={(event) => setForm({ ...form, identity_file: event.target.value })} className={cn(fieldClass, "font-mono")} />
-              </span>
-            </label>
-          ) : (
-            <label className="flex min-h-14 items-center justify-between gap-3 px-4 py-2">
-              <span className="text-[13px] font-medium text-text">{t("settings.computePage.password")}</span>
-              <span className="w-56 max-w-[62%] shrink-0">
-                <span className="relative block">
-                  <input type={showPassword.draft ? "text" : "password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} className={cn(fieldClass, "pr-11")} autoComplete="new-password" />
-                  <button type="button" onClick={() => setShowPassword((current) => ({ ...current, draft: !current.draft }))} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted hover:text-text" aria-label={t("settings.computePage.togglePassword")}>
-                    {showPassword.draft ? <EyeOff size={15} /> : <Eye size={15} />}
+    <div className="space-y-8">
+      <Section title={t("settings.computePage.savedMachines")} variant="list">
+        {machines.length === 0 ? (
+          <p className="py-3 text-xs text-muted">{t("settings.computePage.empty")}</p>
+        ) : machines.map((machine) => {
+          const result = probing[machine.label];
+          const passwordAuth = machine.auth_method === "password";
+          return (
+            <article key={machine.label} className="settings-list-item py-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="break-all text-sm font-medium text-text">{machine.label}</span>
+                    <span className="text-ui-caption text-muted">{passwordAuth ? t("settings.computePage.password") : t("settings.computePage.sshKey")}</span>
+                    {machine.scheduler && <span className="text-ui-caption font-medium text-accent">{machine.scheduler}</span>}
+                  </div>
+                  <p className="mt-1 break-all font-mono text-xs text-muted">{machine.user ? `${machine.user}@` : ""}{machine.host}:{machine.port}</p>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button type="button" onClick={() => void handleProbe(machine)} disabled={result === true || (passwordAuth && !savedPasswords[machine.label])} className="flex settings-control items-center gap-1.5 rounded-input px-3 text-[11px] text-link hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40">
+                    {result === true ? <Loader2 size={13} className="animate-spin" /> : <Server size={13} />}
+                    {result === true ? t("settings.computePage.testing") : t("settings.computePage.testConnection")}
                   </button>
-                </span>
-                <span className="mt-1 block font-normal text-[13px] leading-4 text-settings-secondary">{t("settings.computePage.passwordNotSaved")}</span>
-              </span>
-            </label>
-          )}
-        </div>
+                  <button type="button" onClick={() => void handleDelete(machine.label)} className="settings-control flex min-w-11 items-center justify-center rounded-input text-error-text hover:bg-error/10" aria-label={t("common.delete")}><Trash2 size={14} /></button>
+                </div>
+              </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-faint px-4 pt-2">
-          <button type="button" onClick={() => void handleDraftProbe()} disabled={!form.host.trim() || draftProbe === true || (form.auth_method === "password" && !form.password)} className="flex min-h-10 items-center gap-2 rounded-input border border-border bg-surface-2 px-3 text-xs font-medium text-text hover:border-accent disabled:cursor-not-allowed disabled:opacity-40">
+              {passwordAuth && (
+                <label className="mt-3 block space-y-1.5 text-[11px] font-medium text-muted">
+                  <span>{t("settings.computePage.passwordForProbe")}</span>
+                  <span className="relative block max-w-sm">
+                    <input type={showPassword[machine.label] ? "text" : "password"} value={savedPasswords[machine.label] || ""} onChange={(event) => setSavedPasswords((current) => ({ ...current, [machine.label]: event.target.value }))} className={cn(fieldClass, "pr-11")} autoComplete="off" />
+                    <button type="button" onClick={() => setShowPassword((current) => ({ ...current, [machine.label]: !current[machine.label] }))} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted hover:text-text" aria-label={t("settings.computePage.togglePassword")}>
+                      {showPassword[machine.label] ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </span>
+                  <span className="block font-normal text-muted/75">{t("settings.computePage.passwordNotSaved")}</span>
+                </label>
+              )}
+              {result && result !== true && <ProbeDetails result={result} />}
+            </article>
+          );
+        })}
+      </Section>
+
+      <Section title={t("settings.computePage.connection")} variant="list">
+        <SettingsRow label={t("settings.computePage.label")} htmlFor="compute-label">
+          <input id="compute-label" value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={t("settings.computePage.labelPlaceholder")} className={cn(fieldClass, "settings-row-field")} />
+        </SettingsRow>
+        <SettingsRow label={t("settings.computePage.hostname")} htmlFor="compute-host">
+          <input id="compute-host" value={form.host} onChange={(event) => setForm({ ...form, host: event.target.value })} placeholder="compute.example.org" className={cn(fieldClass, "settings-row-field font-mono")} />
+        </SettingsRow>
+        <SettingsRow label={t("settings.computePage.user")} htmlFor="compute-user">
+          <input id="compute-user" value={form.user} onChange={(event) => setForm({ ...form, user: event.target.value })} placeholder={t("settings.computePage.userPlaceholder")} className={cn(fieldClass, "settings-row-field")} />
+        </SettingsRow>
+        <SettingsRow label={t("settings.computePage.port")} htmlFor="compute-port">
+          <input id="compute-port" type="number" min={1} max={65535} value={form.port} onChange={(event) => setForm({ ...form, port: Number(event.target.value) })} className={cn(fieldClass, "settings-row-field font-mono")} />
+        </SettingsRow>
+        <SettingsRow label={t("settings.computePage.scheduler")}>
+            <SettingsSelectMenu
+              variant="settings"
+              className="settings-row-field"
+              ariaLabel={t("settings.computePage.scheduler")}
+              value={form.scheduler}
+              options={[
+                { value: "", label: t("settings.computePage.directSsh") },
+                { value: "slurm", label: "Slurm" },
+              ]}
+              onSelect={(next) => setForm({ ...form, scheduler: next })}
+            />
+        </SettingsRow>
+        <SettingsRow label={t("settings.computePage.authMethod")}>
+          <div role="group" aria-label={t("settings.computePage.authMethod")} className="settings-row-field flex gap-1.5">
+            {(["key", "password"] as const).map((method) => (
+              <button key={method} type="button" onClick={() => setForm({ ...form, auth_method: method })} aria-pressed={form.auth_method === method} className={cn("flex settings-control min-w-0 flex-1 items-center justify-center gap-1 rounded-input border px-2 text-ui-caption transition-colors", form.auth_method === method ? "border-accent bg-accent/10 text-text" : "border-border bg-surface-2 text-muted hover:text-text")}>
+                {method === "key" ? <KeyRound size={13} /> : <LockKeyhole size={13} />}
+                {t(`settings.computePage.${method === "key" ? "sshKey" : "password"}`)}
+              </button>
+            ))}
+          </div>
+        </SettingsRow>
+        {form.auth_method === "key" ? (
+          <SettingsRow label={t("settings.computePage.identityFile")} htmlFor="compute-identity">
+            <input id="compute-identity" value={form.identity_file} onChange={(event) => setForm({ ...form, identity_file: event.target.value })} className={cn(fieldClass, "settings-row-field font-mono")} />
+          </SettingsRow>
+        ) : (
+          <SettingsRow label={t("settings.computePage.password")} htmlFor="compute-password" description={t("settings.computePage.passwordNotSaved")}>
+            <span className="settings-row-field">
+              <span className="relative block">
+                <input id="compute-password" type={showPassword.draft ? "text" : "password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} className={cn(fieldClass, "pr-11")} autoComplete="new-password" />
+                <button type="button" onClick={() => setShowPassword((current) => ({ ...current, draft: !current.draft }))} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted hover:text-text" aria-label={t("settings.computePage.togglePassword")}>
+                  {showPassword.draft ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </span>
+            </span>
+          </SettingsRow>
+        )}
+
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-faint pt-3">
+          <button type="button" onClick={() => void handleDraftProbe()} disabled={!form.host.trim() || draftProbe === true || (form.auth_method === "password" && !form.password)} className="flex settings-control items-center gap-2 rounded-input border border-border bg-surface-2 px-3 text-xs font-medium text-text hover:border-accent disabled:cursor-not-allowed disabled:opacity-40">
             {draftProbe === true ? <Loader2 size={14} className="animate-spin" /> : <Cpu size={14} />}
             {draftProbe === true ? t("settings.computePage.testing") : t("settings.computePage.testConnection")}
           </button>
-          <button type="button" onClick={() => void handleAdd()} disabled={!form.host.trim() || adding} className="min-h-10 rounded-input bg-accent-fill px-3 text-xs font-medium text-accent-fg disabled:cursor-not-allowed disabled:opacity-40">
+          <button type="button" onClick={() => void handleAdd()} disabled={!form.host.trim() || adding} className="settings-control rounded-input bg-accent-fill px-3 text-xs font-medium text-accent-fg disabled:cursor-not-allowed disabled:opacity-40">
             {adding ? t("settings.computePage.adding") : t("settings.computePage.add")}
           </button>
         </div>
-        <div className="px-4">
+        <div>
           {draftProbe && draftProbe !== true && <ProbeDetails result={draftProbe} />}
           {error && <p role="alert" className="mt-3 text-xs text-error-text">{error}</p>}
         </div>
-      </div>
-
-      <div className="overflow-hidden rounded-card border border-faint bg-surface-2/40">
-        <div className="border-b border-faint px-4 py-3">
-          <h3 className="text-[13px] font-semibold text-text">{t("settings.computePage.savedMachines")}</h3>
-        </div>
-        <div className="divide-y divide-faint">
-        {machines.length === 0 ? (
-          <p className="px-4 py-5 text-center text-xs text-muted">{t("settings.computePage.empty")}</p>
-        ) : machines.map((machine) => {
-        const result = probing[machine.label];
-        const passwordAuth = machine.auth_method === "password";
-        return (
-          <article key={machine.label} className="px-4 py-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="text-ui-body font-medium text-text">{machine.label}</span>
-                  <span className="text-ui-caption text-muted">{passwordAuth ? t("settings.computePage.password") : t("settings.computePage.sshKey")}</span>
-                  {machine.scheduler && <span className="text-ui-caption font-medium text-accent">{machine.scheduler}</span>}
-                </div>
-                <p className="mt-1 truncate font-mono text-[11px] text-muted">{machine.user ? `${machine.user}@` : ""}{machine.host}:{machine.port}</p>
-              </div>
-              <div className="flex items-center gap-1">
-                <button type="button" onClick={() => void handleProbe(machine)} disabled={result === true || (passwordAuth && !savedPasswords[machine.label])} className="flex min-h-11 items-center gap-1.5 rounded-input px-3 text-[11px] text-link hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40">
-                  {result === true ? <Loader2 size={13} className="animate-spin" /> : <Server size={13} />}
-                  {result === true ? t("settings.computePage.testing") : t("settings.computePage.testConnection")}
-                </button>
-                <button type="button" onClick={() => void handleDelete(machine.label)} className="flex min-h-11 min-w-11 items-center justify-center rounded-input text-error-text hover:bg-error/10" aria-label={t("common.delete")}><Trash2 size={14} /></button>
-              </div>
-            </div>
-
-            {passwordAuth && (
-              <label className="mt-3 block space-y-1.5 text-[11px] font-medium text-muted">
-                <span>{t("settings.computePage.passwordForProbe")}</span>
-                <span className="relative block max-w-sm">
-                  <input type={showPassword[machine.label] ? "text" : "password"} value={savedPasswords[machine.label] || ""} onChange={(event) => setSavedPasswords((current) => ({ ...current, [machine.label]: event.target.value }))} className={cn(fieldClass, "pr-11")} autoComplete="off" />
-                  <button type="button" onClick={() => setShowPassword((current) => ({ ...current, [machine.label]: !current[machine.label] }))} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted hover:text-text" aria-label={t("settings.computePage.togglePassword")}>
-                    {showPassword[machine.label] ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </span>
-                <span className="block font-normal text-muted/75">{t("settings.computePage.passwordNotSaved")}</span>
-              </label>
-            )}
-            {result && result !== true && <ProbeDetails result={result} />}
-          </article>
-        );
-        })}
-        </div>
-      </div>
-    </section>
+      </Section>
+    </div>
   );
 }

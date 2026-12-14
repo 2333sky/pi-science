@@ -1,6 +1,6 @@
 import { settingsSchema } from "@pi-science/contracts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { FeedbackContext } from "../feedback/feedback-context";
 import { SettingsDialog } from "./SettingsDialog";
@@ -226,10 +226,11 @@ describe("SettingsDialog", () => {
     renderDialog();
     openSettings(null);
     const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("tab", { name: "General & appearance" });
     // The close control sits between the sidebar tabs and the content
     // controls, so it must stay part of the focusable sequence.
     const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      'button, [href], input, select, textarea',
     ));
     const labels = focusables.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
     const generalIndex = labels.indexOf("General & appearance");

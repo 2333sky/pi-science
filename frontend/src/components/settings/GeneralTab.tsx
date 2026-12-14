@@ -1,4 +1,5 @@
-import { SettingsSaveMode } from "./SettingsSaveMode";
+import { Section } from "./Section";
+import { SettingsRow } from "./SettingsRow";
 import { useSyncExternalStore } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -82,16 +83,9 @@ export function GeneralTab() {
   const previewFileTreeSide = useUiStore((state) => state.previewFileTreeSide);
   const setPreviewFileTreeSide = useUiStore((state) => state.setPreviewFileTreeSide);
   return (
-    <div className="space-y-5">
-      <section aria-labelledby="settings-appearance-title" className="settings-studio-card rounded-card p-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h3 id="settings-appearance-title" className="text-ui-label font-semibold tracking-[-0.01em] text-text">{t("settings.appearance.label")}</h3>
-
-          </div>
-          <SettingsSaveMode automatic />
-        </div>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <div className="space-y-8">
+      <Section title={t("settings.appearance.label")}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {THEMES.map(({ value, icon: ThemeIcon }) => {
             const active = theme === value;
             return (
@@ -103,8 +97,8 @@ export function GeneralTab() {
                 className={cn(
                   "group rounded-card p-3 text-left outline-none transition-[background-color,box-shadow] duration-fast ease-standard focus-visible:ring-2 focus-visible:ring-accent",
                   active
-                    ? "bg-surface-selected ring-1 ring-strong"
-                    : "bg-surface hover:bg-surface-hover",
+                    ? "bg-accent-soft ring-1 ring-accent-border"
+                    : "bg-surface-2 ring-1 ring-border hover:bg-surface-hover",
                 )}
               >
                 <ThemePreviewThumb mode={value} resolvedSystem={systemTheme} />
@@ -123,21 +117,18 @@ export function GeneralTab() {
             );
           })}
         </div>
-      </section>
-      <section className="settings-studio-card divide-y divide-faint rounded-card px-5">
-        <div className="flex flex-col gap-2.5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <div className="min-w-0 flex-1"><h3 className="text-ui-label font-medium text-text">{t("settings.language.label")}</h3></div>
-          <SettingsSelectMenu ariaLabel={t("settings.language.label")} value={locale} options={[{ value: "system", label: t("settings.language.system") }, ...shippedLocales.map((entry) => ({ value: entry.code, label: entry.label }))]} className="max-w-full self-start sm:self-auto" onSelect={setLocale} />
-        </div>
-        <div className="flex flex-col gap-2.5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <div className="min-w-0 flex-1"><h3 className="text-ui-label font-medium text-text">{t("settings.layout.panelOrder.label")}</h3></div>
-          <SettingsSelectMenu ariaLabel={t("settings.layout.panelOrder.label")} value={previewPaneSide} options={[{ value: "right", label: t("settings.layout.panelOrder.conversationPreview") }, { value: "left", label: t("settings.layout.panelOrder.previewConversation") }]} className="max-w-full self-start sm:self-auto" onSelect={(next) => setPreviewPaneSide(next as "left" | "right")} />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-          <div className="min-w-0 flex-1"><h3 className="text-ui-label text-text">{t("settings.layout.fileTreeSide.label")}</h3><p className="mt-1 text-ui-caption text-muted">{t("settings.redesign.fileTreeSideHelp")}</p></div>
-          <SettingsSelectMenu ariaLabel={t("settings.layout.fileTreeSide.label")} value={previewFileTreeSide} options={[{ value: "left", label: t("settings.layout.fileTreeSide.left") }, { value: "right", label: t("settings.layout.fileTreeSide.right") }]} className="max-w-full" onSelect={(next) => setPreviewFileTreeSide(next as "left" | "right")} />
-        </div>
-      </section>
+      </Section>
+      <Section variant="list">
+        <SettingsRow label={t("settings.language.label")}>
+          <SettingsSelectMenu variant="settings" align="end" ariaLabel={t("settings.language.label")} value={locale} options={[{ value: "system", label: t("settings.language.system") }, ...shippedLocales.map((entry) => ({ value: entry.code, label: entry.label }))]} className="settings-row-field" onSelect={setLocale} />
+        </SettingsRow>
+        <SettingsRow label={t("settings.layout.panelOrder.label")}>
+          <SettingsSelectMenu variant="settings" align="end" ariaLabel={t("settings.layout.panelOrder.label")} value={previewPaneSide} options={[{ value: "right", label: t("settings.layout.panelOrder.conversationPreview") }, { value: "left", label: t("settings.layout.panelOrder.previewConversation") }]} className="settings-row-field" onSelect={(next) => setPreviewPaneSide(next as "left" | "right")} />
+        </SettingsRow>
+        <SettingsRow label={t("settings.layout.fileTreeSide.label")}>
+          <SettingsSelectMenu variant="settings" align="end" ariaLabel={t("settings.layout.fileTreeSide.label")} value={previewFileTreeSide} options={[{ value: "left", label: t("settings.layout.fileTreeSide.left") }, { value: "right", label: t("settings.layout.fileTreeSide.right") }]} className="settings-row-field" onSelect={(next) => setPreviewFileTreeSide(next as "left" | "right")} />
+        </SettingsRow>
+      </Section>
     </div>
   );
 }
