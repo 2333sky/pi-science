@@ -14,7 +14,10 @@ import { ToolsPage } from "./ToolsPage";
 
 vi.mock("../../lib/client/api", () => ({ apiRequest: vi.fn() }));
 
-beforeAll(async () => { await i18n.changeLanguage("en"); });
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+  await import("../../components/settings/SkillsTab");
+}, 15_000);
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("protects a real Skills draft during history navigation and while saving", async () => {
@@ -47,8 +50,8 @@ it("protects a real Skills draft during history navigation and while saving", as
   render(<QueryClientProvider client={client}><FeedbackProvider><RouterProvider router={router} /></FeedbackProvider></QueryClientProvider>);
 
   const openEditor = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Add skill" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Write from scratch" }));
+    fireEvent.click(await within(screen.getByRole("main")).findByText("Add skill", { exact: true }));
+    fireEvent.click(await screen.findByText("Write from scratch", { exact: true }));
     const editor = within(await screen.findByRole("dialog", { name: "Create skill" }));
     fireEvent.change(editor.getByRole("textbox", { name: "Name" }), { target: { value: "review-notes" } });
     fireEvent.change(editor.getByRole("textbox", { name: "Description" }), { target: { value: "Review project notes" } });

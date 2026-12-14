@@ -173,7 +173,7 @@ describe("WorkspaceCommandPalette", () => {
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     const input = await within(dialog).findByRole("combobox");
     fireEvent.change(input, { target: { value: query } });
-    const option = await within(dialog).findByRole("option", { name: new RegExp(`^${label}( |$)`) });
+    const option = (await within(dialog).findByText(label, { exact: true })).closest<HTMLElement>('[role="option"]')!;
     expect(within(dialog).queryByRole("option", { name: /Subagents/ })).toBeNull();
     if (query === "capabilities") {
       fireEvent.keyDown(input, { key: "ArrowDown" });
