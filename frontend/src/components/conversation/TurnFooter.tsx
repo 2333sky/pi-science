@@ -6,6 +6,9 @@ import { withReferences, type CitationNumbering, type CitationReferenceDetail } 
 import { useCitationCwd, useCitationEvidence, type CitationEvidence, type CitationEvidenceSet } from "../../lib/citations/citation-evidence";
 import { MessageActions, type MessageQuoteTarget } from "./MessageActions";
 import { ReferenceList } from "./CitationReferences";
+import { CitationNumberingProvider } from "../markdown-viewer/CitationNumbering";
+import { MarkdownViewer, type CodeRunner } from "../markdown-viewer/MarkdownViewer";
+import type { PublishedReference } from "../../lib/artifacts/artifact-versions";
 import { ArtifactMiniCard, latestArtifactVersions, useReferencedArtifacts } from "./TurnArtifactStrip";
 
 type Category = "references" | "generated" | "files";
@@ -15,6 +18,10 @@ interface FooterProps {
   text: string;
   probeText: string;
   numbering: CitationNumbering;
+  bibliography?: string;
+  bibliographyKeys?: ReadonlySet<string>;
+  codeRunner?: CodeRunner;
+  pinnedReferences?: ReadonlyMap<string, PublishedReference>;
   streaming: boolean;
   actionText?: string;
   timestamp?: string;
@@ -58,7 +65,7 @@ function EvidenceSummary({ numbering, snapshot }: { numbering: CitationNumbering
   </div>;
 }
 
-function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, actionText, timestamp, quote }: FooterProps & { snapshot?: CitationEvidenceSet }) {
+function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, bibliography, bibliographyKeys, codeRunner, pinnedReferences, streaming, actionText, timestamp, quote }: FooterProps & { snapshot?: CitationEvidenceSet }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<Category>();
   const id = useId();
@@ -73,6 +80,9 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, a
       return next;
     });
   }
+  const additionalReferences = useMemo(() => bibliographyKeys ? {
+    sources: numbering.sources.filter(source => !bibliographyKeys.has(`${source.kind}:${source.requested_ids[0]}`)),
+  } : numbering, [bibliographyKeys, numbering]);
   const generated = useMemo(() => latestArtifactVersions(artifacts), [artifacts]);
   const failedArtifacts = generated.filter(item => item.state === "failed").length;
   const files = useReferencedArtifacts(probeText, cwd, artifacts.map(item => item.path));
@@ -106,7 +116,7 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, a
   }, [generated.length]);
   const cards = expanded ? generated : generated.slice(0, capacity);
   const card = (item: TurnArtifactItem) => <ArtifactMiniCard key={item.artifactId ?? item.path} item={item} cwd={cwd} />;
-  if (!generated.length && !snapshot && !files.items.length && !files.loading && !files.failed && !copyText) return null;
+  if (!generated.length && !snapshot && !bibliography && !files.items.length && !files.loading && !files.failed && !copyText) return null;
   return <div className="group/message turn-footer mt-3 min-w-0 text-muted" onKeyDown={event => {
     if (open && event.key === "Escape" && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) {
       event.stopPropagation();
@@ -127,12 +137,17 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, a
     {!!cards.length && <div ref={row} role="group" aria-labelledby={`${id}-generated`} id={expanded ? id : undefined} tabIndex={expanded ? 0 : undefined}
       className={expanded ? "turn-resource-panel flex flex-wrap gap-2" : "turn-preview flex gap-2 p-1"}>{cards.map(card)}</div>}
     <div className="flex flex-wrap items-center gap-x-2">
-      {snapshot && toggle("references", `${t("conversation.references")} (${numbering.sources.length})`)}
+      {(bibliography || snapshot) && toggle("references", bibliography ? t("conversation.references") : `${t("conversation.references")} (${numbering.sources.length})`)}
       {!!generated.length && toggle("generated", t("conversation.generatedFilesLabel", { count: generated.length }))}
       {!!files.items.length && toggle("files", t("conversation.referencedFilesLabel", { count: files.items.length }))}
       {copyText && <div className="min-h-8 content-center first:mr-auto not-first:ml-auto"><MessageActions text={copyText} timestamp={timestamp} quote={quote} /></div>}
     </div>
-    {open === "references" && snapshot && <div id={id} tabIndex={0} className="turn-resource-panel"><ReferenceList numbering={numbering} snapshot={snapshot} onFailure={reportFailure} /></div>}
+    {open === "references" && (bibliography || snapshot) && <div id={id} tabIndex={0} className="turn-resource-panel">
+      {bibliography && <CitationNumberingProvider numbering={numbering}>
+        <MarkdownViewer codeRunner={codeRunner} codeChrome={false} pinnedReferences={pinnedReferences} preserveCitationLabels mode={streaming ? "streaming" : "final"}>{bibliography}</MarkdownViewer>
+      </CitationNumberingProvider>}
+      {snapshot && <ReferenceList numbering={additionalReferences} snapshot={snapshot} onFailure={reportFailure} />}
+    </div>}
     {open === "files" && !!files.items.length && <div id={id} tabIndex={0} className="turn-resource-panel flex flex-wrap gap-2">{files.items.map(card)}</div>}
   </div>;
 }

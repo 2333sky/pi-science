@@ -11,7 +11,7 @@ import type { PublishedReference } from "../../lib/artifacts/artifact-versions";
 import { TurnFooter } from "./TurnFooter";
 import { previewUrl, referencesFromMessage, visibleUserMessage } from "../../lib/files";
 import { agentActionTextByTurns, parseSuggestions } from "../../lib/conversation";
-import { numberCitations } from "../../lib/citations";
+import { numberCitations, referenceSections, splitReferenceSections } from "../../lib/citations";
 import { CitationNumberingProvider } from "../markdown-viewer/CitationNumbering";
 import { MessageActions, MessageSelectionQuoteMenu, type MessageSelectionAnchor } from "./MessageActions";
 import { buildMessageQuote, selectedTextWithin, useMessageQuoteStore, type MessageQuoteScope, type MessageQuoteSource } from "../../lib/conversation/message-quote";
@@ -36,7 +36,10 @@ const ConversationTurn = memo(function ConversationTurn({ turn, codeRunner, acti
   const visibleAgent = turn.finalAgent ?? turn.provisionalAgent;
   const artifacts = useMemo(() => turn.artifacts.flatMap(block => block.artifacts), [turn.artifacts]);
   const text = parseSuggestions(visibleAgent?.parts.map(part => part.text).join("") ?? "").clean;
-  const numbering = useMemo(() => numberCitations(text), [text]);
+  const { numbering, body, bibliography, bibliographyKeys } = useMemo(() => {
+    const sections = referenceSections(text);
+    return { numbering: numberCitations(text, sections), ...splitReferenceSections(text, sections) };
+  }, [text]);
   // References formed in this turn keep this turn's published versions, so a
   // reloaded history message reopens what it referenced, not what is newest now.
   const pinnedReferences = useMemo(() => artifacts.length ? pinnedReferenceMap(artifacts) : undefined, [artifacts]);
@@ -51,11 +54,12 @@ const ConversationTurn = memo(function ConversationTurn({ turn, codeRunner, acti
     <div data-thread-block-ids={turnBlockIds(turn).join(" ")} className="flex flex-col gap-0 scroll-mt-4">
       {turn.user && <UserMessage block={turn.user} scope={scope} />}
       {showActivity && <AgentActivity blocks={turn.activityBlocks} lifecycle={turn.lifecycle} cwd={codeRunner?.cwd} hasFinalAnswer={Boolean(turn.finalAgent)} turnStartedAt={turn.startedAt ?? turn.user?.timestamp} turnEndedAt={turn.endedAt ?? turn.finalAgent?.timestamp} part={isLiveLifecycle(turn.lifecycle) ? "content" : "both"} />}
-      {visibleAgent && <AgentMessage key={visibleAgent.id} block={visibleAgent} text={text} numbering={numbering} codeRunner={codeRunner} pinnedReferences={pinnedReferences} scope={scope} />}
+      {visibleAgent && <AgentMessage key={visibleAgent.id} block={visibleAgent} text={text} body={body} numbering={numbering} codeRunner={codeRunner} pinnedReferences={pinnedReferences} scope={scope} />}
       {(turn.active || turn.activityBlocks.length > 0) && isLiveLifecycle(turn.lifecycle) && <AgentActivity blocks={turn.activityBlocks} lifecycle={turn.lifecycle} cwd={codeRunner?.cwd} hasFinalAnswer={Boolean(turn.finalAgent)} turnStartedAt={turn.startedAt ?? turn.user?.timestamp} part="status" />}
       {turn.systemBlocks.map((block) => <SystemBlock key={block.id} block={block} pinnedReferences={pinnedReferences} />)}
       <TurnFooter key={`footer-${visibleAgent?.id ?? turn.id}`} artifacts={artifacts} cwd={codeRunner.cwd}
-        text={text} numbering={numbering} streaming={Boolean(visibleAgent?.partial)}
+        text={text} numbering={numbering} bibliography={bibliography} bibliographyKeys={bibliographyKeys}
+        codeRunner={codeRunner} pinnedReferences={pinnedReferences} streaming={Boolean(visibleAgent?.partial)}
         probeText={turn.finalAgent ? text : ""} actionText={visibleAgent?.partial ? undefined : actionText}
         timestamp={visibleAgent?.timestamp}
         quote={visibleAgent && text ? { blockId: visibleAgent.id, role: "agent", ...scope, messageText: text } : undefined} />
@@ -105,12 +109,12 @@ function UserMessage({ block, scope }: { block: UserMessageBlock; scope: Message
   );
 }
 
-function AgentMessage({ block, text, numbering, codeRunner, pinnedReferences, scope }: { block: AgentMessageBlock; text: string; numbering: ReturnType<typeof numberCitations>; codeRunner?: CodeRunner; pinnedReferences?: ReadonlyMap<string, PublishedReference>; scope: MessageQuoteScope }) {
+function AgentMessage({ block, text, body, numbering, codeRunner, pinnedReferences, scope }: { block: AgentMessageBlock; text: string; body: string; numbering: ReturnType<typeof numberCitations>; codeRunner?: CodeRunner; pinnedReferences?: ReadonlyMap<string, PublishedReference>; scope: MessageQuoteScope }) {
   const selection = useMessageSelection({ blockId: block.id, role: "agent", ...scope }, text);
   if (!text) return null;
   return <div className="group/message" id={messageAnchorId({ blockId: block.id, role: "agent" })}>
     <CitationNumberingProvider numbering={numbering}>
-      <div ref={selection.ref} data-streaming={block.partial ? "true" : undefined} className={cn(block.partial && "md-streaming-active")}><MarkdownViewer variant="chat" codeRunner={codeRunner} mode={block.partial ? "streaming" : "final"} pinnedReferences={pinnedReferences}>{text}</MarkdownViewer></div>
+      {body && <div ref={selection.ref} data-streaming={block.partial ? "true" : undefined} className={cn(block.partial && "md-streaming-active")}><MarkdownViewer variant="chat" codeRunner={codeRunner} mode={block.partial ? "streaming" : "final"} pinnedReferences={pinnedReferences}>{body}</MarkdownViewer></div>}
     </CitationNumberingProvider>
     {selection.selection && <MessageSelectionQuoteMenu selection={selection.selection} onQuote={selection.quote} />}
   </div>;

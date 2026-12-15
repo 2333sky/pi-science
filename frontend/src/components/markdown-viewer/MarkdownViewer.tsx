@@ -1,5 +1,5 @@
 import { isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { remarkCitations } from "@/lib/citations/remark-citations";
 import { CitationRef } from "./CitationRef";
@@ -34,7 +34,43 @@ export type { MarkdownRenderMode } from "./streaming-markdown";
 type Variant = "chat" | "document" | "inspector";
 
 const REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkMath, remarkCitations];
-const REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeKatex, { throwOnError: false }]];
+type HtmlElement = NonNullable<ExtraProps["node"]>;
+const tableSources = new WeakMap<HtmlElement, string>();
+
+function cellText(node: HtmlElement["children"][number]): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element") return "";
+  if (node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.tagName === "br") return " ";
+  const text = node.children.map(cellText).join("");
+  const classes = node.properties.className;
+  if (node.tagName === "code" && Array.isArray(classes)) {
+    if (classes.includes("math-inline")) return "$" + text + "$";
+    if (classes.includes("math-display")) return "$$" + text + "$$";
+  }
+  return text;
+}
+
+function captureTableSources() {
+  function visit(parent: { children: HtmlElement["children"] }) {
+    for (const node of parent.children) {
+      if (node.type !== "element") continue;
+      if (node.tagName !== "table") {
+        visit(node);
+        continue;
+      }
+      // Capture cells before KaTeX expands formulas and React adds controls.
+      const rows = node.children.flatMap(group => group.type === "element" ? group.children : []);
+      const tsv = rows.flatMap(row => row.type === "element" && row.tagName === "tr" ? [
+        row.children.filter(cell => cell.type === "element").map(cell => cellText(cell).replace(/[\t\r\n]+/g, " ").trim()).join("\t"),
+      ] : []).join("\n");
+      tableSources.set(node, tsv);
+    }
+  }
+  return visit;
+}
+
+const REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [captureTableSources, [rehypeKatex, { throwOnError: false }]];
 
 type MarkdownRendererProps = {
   value: string;
@@ -436,6 +472,7 @@ export function MarkdownViewer({
   mode = "final",
   textScale = 1,
   pinnedReferences,
+  preserveCitationLabels,
 }: {
   children: string;
   className?: string;
@@ -445,6 +482,7 @@ export function MarkdownViewer({
   codeChrome?: boolean;
   mode?: MarkdownRenderMode;
   textScale?: number;
+  preserveCitationLabels?: boolean;
   /** Published versions the surrounding message owns, keyed by workspace path.
    *  A file link resolves to its own message's version, not the newest one. */
   pinnedReferences?: ReadonlyMap<string, PublishedReference>;
@@ -577,7 +615,7 @@ export function MarkdownViewer({
       // Citation links (bare DOIs/arXiv ids lifted by remarkCitations) keep
       // their text and gain a verified-evidence hover from cached snapshots.
       const citationKey = (node?.properties as { dataCitation?: string } | undefined)?.dataCitation;
-      if (citationKey) return <CitationRef href={href} citationKey={citationKey}>{children}</CitationRef>;
+      if (citationKey) return <CitationRef href={href} citationKey={citationKey} preserveLabel={preserveCitationLabels}>{children}</CitationRef>;
       if (context && FILE_HREF.test(href)) {
         return (
           <span
@@ -655,14 +693,14 @@ export function MarkdownViewer({
     h6: ({ children }) => <h6 className={s.h6}>{children}</h6>,
     blockquote: ({ children }) => <blockquote className={s.blockquote}>{children}</blockquote>,
     hr: () => <hr className={s.hr} />,
-    table: ({ children }) => variant === "chat" && codeChrome !== false ? <ResearchTable><table className={s.table}>{children}</table></ResearchTable> : (
+    table: ({ children, node }) => variant === "chat" && codeChrome !== false && node ? <ResearchTable tsv={tableSources.get(node) ?? ""}><table className={s.table}>{children}</table></ResearchTable> : (
       <div className="my-4 overflow-x-auto">
         <table className={s.table}>{children}</table>
       </div>
     ),
     th: ({ children, style }) => <th className={s.th} style={style}>{children}</th>,
     td: ({ children, style }) => <td className={cn(s.td, variant === "chat" && /^[+−-]?\d[\d,.]*(?:e[+-]?\d+)?%?$/i.test(reactText(children).trim()) && "text-right")} style={style}>{children}</td>,
-  }), [closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, pinnedReferences, runCode, s, sessionId, t, textScale, variant]);
+  }), [closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, pinnedReferences, preserveCitationLabels, runCode, s, sessionId, t, textScale, variant]);
   return (
     <div className={cn(s.root, className)} style={variant === "inspector" ? { fontSize: 15 * textScale } : undefined}>
       <MemoizedMarkdownRenderer value={renderedValue} components={components} renderMode={mode} />

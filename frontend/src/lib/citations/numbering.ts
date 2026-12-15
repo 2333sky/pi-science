@@ -1,4 +1,8 @@
-import { scanCitations, type Citation } from "./citations";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { identifierFromUrl, scanCitations, type Citation } from "./citations";
 
 /** One cited source inside one document version, carrying the number that
  *  version gives it. Numbering is presentation, not identity: `id` stays the
@@ -43,8 +47,9 @@ export interface ReferenceOptions {
 /** A heading that starts a reference list. Both the English and the Chinese
  *  headings are recognised, because an answer written in Chinese uses the
  *  second and a rule that only knew the first appended a duplicate list. */
-const REFERENCE_HEADING = /^(#{1,6})[ \t]+(?:references|bibliography|works cited|参考文献|引用文献|参考书目)[ \t]*:?[ \t]*$/i;
-const HEADING_LINE = /^(#{1,6})[ \t]+\S/;
+const REFERENCE_TITLE = /^(?:references|bibliography|works cited|参考文献|引用文献|参考书目)\s*[:：]?$/i;
+const REFERENCE_WORD = /references|bibliography|works cited|参考文献|引用文献|参考书目/i;
+const referenceParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 const ENTRY_LINE = /^([ \t]*)(?:\[(\d{1,3})\]|\d{1,3}[.)、]|[-*•])[ \t]+(.*)$/;
 
 export interface ReferenceSection {
@@ -56,44 +61,65 @@ export interface ReferenceSection {
   level: number;
 }
 
-function lineSpans(markdown: string): Array<{ text: string; start: number; end: number }> {
-  const spans: Array<{ text: string; start: number; end: number }> = [];
-  let start = 0;
-  for (;;) {
-    const newline = markdown.indexOf("\n", start);
-    const end = newline === -1 ? markdown.length : newline;
-    spans.push({ text: markdown.slice(start, end), start, end });
-    if (newline === -1) return spans;
-    start = newline + 1;
-  }
-}
-
-/** Every reference list in the document. A source that appears only in one of
- *  these is a bibliography entry the answer printed, not a place the answer
- *  cited it, so it must not take a body number: guessing which sentence it
- *  belongs to would invent a link the document never made. */
+/** Only top-level Markdown headings can open or close a bibliography. */
 export function referenceSections(markdown: string): ReferenceSection[] {
-  const spans = lineSpans(markdown);
+  if (!REFERENCE_WORD.test(markdown)) return [];
   const sections: ReferenceSection[] = [];
-  for (let index = 0; index < spans.length; index += 1) {
-    const heading = REFERENCE_HEADING.exec(spans[index]!.text);
-    if (!heading) continue;
-    const level = heading[1]!.length;
-    let end = markdown.length;
-    let resume = spans.length;
-    for (let next = index + 1; next < spans.length; next += 1) {
-      const other = HEADING_LINE.exec(spans[next]!.text);
-      if (other && other[1]!.length <= level) { end = spans[next]!.start; resume = next; break; }
+  for (const node of referenceParser.parse(markdown).children) {
+    if (node.type !== "heading" || node.position?.start.offset === undefined) continue;
+    const start = node.position.start.offset - node.position.start.column + 1;
+    const previous = sections.at(-1);
+    if (previous?.end === markdown.length) {
+      if (node.depth > previous.level) continue;
+      previous.end = start;
     }
-    sections.push({ start: spans[index]!.start, end, level });
-    index = resume - 1;
+    if (node.children.length !== 1 || node.children[0]?.type !== "text") continue;
+    if (REFERENCE_TITLE.test(node.children[0].value.trim())) {
+      sections.push({ start, end: markdown.length, level: node.depth });
+    }
   }
   return sections;
 }
 
-function blankReferenceSection(markdown: string): string {
+type ReferenceNode = {
+  type: string;
+  url?: string;
+  children?: readonly ReferenceNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+};
+
+function walkReferenceNodes(node: ReferenceNode, visit: (node: ReferenceNode) => void) {
+  visit(node);
+  node.children?.forEach(child => walkReferenceNodes(child, visit));
+}
+
+export function splitReferenceSections(markdown: string, sections: ReferenceSection[]) {
+  if (!sections.length) return { body: markdown, bibliography: "", bibliographyKeys: new Set<string>() };
+  const bibliographyKeys = new Set<string>();
+  const bibliography = sections.map(({ start, end }) => markdown.slice(start, end)).join("\n\n");
+  for (const source of scanCitations(bibliography)) bibliographyKeys.add(`${source.kind}:${source.requested_id}`);
+  const definitions: string[] = [];
+  walkReferenceNodes(referenceParser.parse(markdown), node => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    if (node.type === "definition") definitions.push(markdown.slice(start, end));
+    if (node.type === "link" && node.url && withinReferenceList(start, sections)) {
+      const source = identifierFromUrl(node.url);
+      if (source) bibliographyKeys.add(`${source.kind}:${source.requested_id}`);
+    }
+  });
+  // Keep Markdown link definitions available on both sides of the split,
+  // including definitions used across the boundary.
+  const prefix = definitions.length ? definitions.join("\n") + "\n\n" : "";
+  const body = sections.map(({ start }, index) => markdown.slice(sections[index - 1]?.end ?? 0, start))
+    .concat(markdown.slice(sections.at(-1)!.end)).join("");
+  return { body: body.trim() ? prefix + body : "", bibliography: prefix + bibliography, bibliographyKeys };
+}
+
+function blankReferenceSection(markdown: string, sections: ReferenceSection[]): string {
   const chars = markdown.split("");
-  for (const section of referenceSections(markdown)) {
+  for (const section of sections) {
     for (let index = section.start; index < section.end; index += 1) if (chars[index] !== "\n") chars[index] = " ";
   }
   return chars.join("");
@@ -108,8 +134,8 @@ function numberFor(numbering: CitationNumbering, kind: Citation["kind"], request
  *  appears and by nothing else. Two versions of one answer produce their own
  *  numbering from their own text, so a regenerated answer can never inherit
  *  the previous answer's numbers. */
-export function numberCitations(markdown: string): CitationNumbering {
-  const body = blankReferenceSection(markdown);
+export function numberCitations(markdown: string, sections = referenceSections(markdown)): CitationNumbering {
+  const body = sections.length ? blankReferenceSection(markdown, sections) : markdown;
   const bySource = new Map<string, CitationSource>();
   for (const occurrence of scanCitations(body)) {
     const key = `${occurrence.kind}:${occurrence.requested_id}`;

@@ -32,7 +32,7 @@ function isIdentifierOnly(text: string, id: string): boolean {
  * style a link that is just the identifier reads as the document's own number,
  * and a link with meaningful words keeps them and gains the number beside it.
  */
-export function CitationRef({ href, citationKey, children }: { href: string; citationKey?: string; children: React.ReactNode }) {
+export function CitationRef({ href, citationKey, preserveLabel, children }: { href: string; citationKey?: string; preserveLabel?: boolean; children: React.ReactNode }) {
   const { t } = useTranslation();
   const cwd = useCitationCwd();
   const numbering = useCitationNumbering();
@@ -66,7 +66,7 @@ export function CitationRef({ href, citationKey, children }: { href: string; cit
   };
   const resolver = citationKey ? citationResolver(citationKey) : null;
   const text = textOf(children).trim();
-  const numberAsText = style === "number" && number !== null && Boolean(resolver) && isIdentifierOnly(text, resolver?.id ?? "");
+  const numberAsText = !preserveLabel && style === "number" && number !== null && Boolean(resolver) && isIdentifierOnly(text, resolver?.id ?? "");
   const markerClass = "rounded px-0.5 font-mono text-[10px] align-super text-accent hover:bg-accent/10";
 
   return (

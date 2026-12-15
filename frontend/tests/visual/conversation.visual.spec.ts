@@ -290,3 +290,33 @@ test("mixed research resources stay compact across turns and an Inspector split"
   await expect(page.getByPlaceholder("Filter rows")).toBeVisible();
   await expect(page).toHaveScreenshot("conversation-mixed-split.png", { maxDiffPixelRatio: 0.001 });
 });
+
+test("a long model bibliography takes one row while collapsed", async ({ page }, testInfo) => {
+  test.skip(!["desktop-light", "mobile"].includes(testInfo.project.name), "Check a desktop and a phone layout");
+  const entries = Array.from({ length: 100 }, (_, index) => `${index + 1}. Bibliography entry ${index + 1}`);
+  const history = [
+    ...FIXTURES.history,
+    { id: "bibliography-question", role: "user", content: [{ type: "text", text: "List the papers." }] },
+    { id: "bibliography-result", role: "assistant", content: [{ type: "text", text: [
+      "The bibliography follows.", "", "## Bibliography", ...entries,
+    ].join("\n") }] },
+  ];
+  await page.route(`**/api/sessions/${VISUAL_SESSION}/messages?*`, route => route.fulfill({
+    json: { messages: history, has_more: false, next_cursor: null, snapshot_version: "bibliography" },
+  }));
+  await page.goto(SESSION_ROUTE);
+  const turn = page.locator("[data-thread-block-ids]").filter({ hasText: "The bibliography follows." });
+  const references = turn.getByRole("button", { name: "References", exact: true });
+  const footer = turn.locator(".turn-footer");
+  await expect(references).toHaveAttribute("aria-expanded", "false");
+  await expect(turn.getByText("Bibliography entry 100", { exact: true })).toHaveCount(0);
+  const collapsedHeight = await footer.evaluate(node => node.clientHeight);
+  expect(collapsedHeight).toBeLessThanOrEqual(48);
+
+  await references.click();
+  await expect(turn.getByText("Bibliography entry 100", { exact: true })).toBeVisible();
+  expect(await footer.evaluate(node => node.clientHeight)).toBeGreaterThan(collapsedHeight);
+  await references.click();
+  await expect(turn.getByText("Bibliography entry 100", { exact: true })).toHaveCount(0);
+  expect(await footer.evaluate(node => node.clientHeight)).toBe(collapsedHeight);
+});

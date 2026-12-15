@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { renderBlocks, renderTurn } from "./ConversationBlocks";
 import i18n from "../../i18n";
 import type { CodeRunner } from "../markdown-viewer/MarkdownViewer";
@@ -231,4 +232,56 @@ it("combines late artifact summaries only within their owning turn", () => {
   expect(screen.getByLabelText(/result-49/)).toBeVisible();
   fireEvent.click(all);
   expect(screen.queryByLabelText(/result-49/)).toBeNull();
+});
+
+
+describe("model-authored bibliographies", () => {
+  function renderAnswer(answer: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}>{renderBlocks([agent("a1", answer)], codeRunner)}</QueryClientProvider>);
+  }
+
+  it.each(["## 参考文献", "## Bibliography"])("folds %s and keeps matching citations once", (heading) => {
+    const answer = [
+      "See 10.1000/alpha and 10.1000/beta.",
+      "",
+      heading,
+      "1. A source with its original title. [DOI](https://doi.org/10.1000/alpha)",
+      "2. A bibliography-only source. 10.1000/gamma",
+      "",
+      "## Limitations",
+      "Small sample.",
+    ].join("\n");
+    renderAnswer(answer);
+    const references = screen.getByRole("button", { name: "References" });
+    expect(references).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Small sample.")).toBeVisible();
+    expect(screen.queryByText(/original title|bibliography-only source/)).toBeNull();
+    expect(screen.getByRole("link", { name: "References [1]" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "References [2]" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining(
+      "[1] A source with its original title. [DOI](https://doi.org/10.1000/alpha)\n2. A bibliography-only source. 10.1000/gamma",
+    ));
+    fireEvent.click(references);
+    const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
+    expect(panel.getByRole("link", { name: "DOI" })).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
+    expect(panel.queryByRole("link", { name: "10.1000/alpha" })).toBeNull();
+    expect(panel.getByRole("button", { name: "References [1]" })).toBeVisible();
+    expect(panel.getByRole("link", { name: "10.1000/gamma" })).toBeVisible();
+    expect(panel.getByRole("link", { name: "10.1000/beta" })).toBeVisible();
+    expect(panel.queryByRole("button", { name: "References [3]" })).toBeNull();
+  });
+
+  it("keeps a bibliography-only answer collapsed and copies it verbatim", () => {
+    const answer = "## References\n1. An uncited work. 10.1000/gamma";
+    renderAnswer(answer);
+    expect(screen.queryByText(/An uncited work/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(answer);
+    fireEvent.click(screen.getByRole("button", { name: "References" }));
+    expect(screen.getByText(/An uncited work/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "References [1]" })).toBeNull();
+  });
 });

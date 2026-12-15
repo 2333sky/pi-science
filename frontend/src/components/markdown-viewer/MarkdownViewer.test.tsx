@@ -1,7 +1,10 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownViewer } from "./MarkdownViewer";
 import { useUiStore } from "@/lib/ui";
+import { numberCitations } from "@/lib/citations";
+import { CitationNumberingProvider } from "./CitationNumbering";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -431,16 +434,39 @@ describe("research content", () => {
     expect(screen.getByAltText("Spectrum").getAttribute("src")).toContain(`/artifacts/content/${sha256}/serve`);
   });
 
-  it("copies tabular data without the toolbar and opens the same data in Inspector", async () => {
+  it("uses the same source values for table copy, download and Inspector", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:table");
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    render(<MarkdownViewer>{"| Species | Value |\n| --- | --- |\n| **A** | -0.45 |"}</MarkdownViewer>);
-    expect(screen.getByText("-0.45")).toHaveClass("text-right");
-    fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
-    const content = "Species\tValue\nA\t-0.45";
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(content));
-    fireEvent.click(screen.getByRole("button", { name: "View TSV in Inspector" }));
-    expect(useUiStore.getState().inspectorData).toMatchObject({ variant: "artifact", versions: [{ content }] });
-    Reflect.deleteProperty(navigator, "clipboard");
+    const markdown = [
+      "| Formula | Value | Source |",
+      "| --- | --- | --- |",
+      "| $x^2$ | -1.234500e-09 | [Dataset](https://example.com/data) and 10.1000/alpha |",
+    ].join("\n");
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><CitationNumberingProvider numbering={numberCitations(markdown)}>
+        <MarkdownViewer>{markdown}</MarkdownViewer>
+      </CitationNumberingProvider></QueryClientProvider>);
+      expect(screen.getByText("-1.234500e-09")).toHaveClass("text-right");
+      expect(screen.getByRole("link", { name: "References [1]" })).toBeInTheDocument();
+      const content = "Formula\tValue\tSource\n$x^2$\t-1.234500e-09\tDataset and 10.1000/alpha";
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(content));
+
+      fireEvent.click(screen.getByRole("button", { name: "Export TSV" }));
+      expect(download.mock.contexts[0]).toHaveProperty("download", "table.tsv");
+      const blob = createObjectURL.mock.calls[0]?.[0];
+      if (!(blob instanceof Blob)) throw new Error("Expected a TSV download");
+      expect(await blob.text()).toBe(content);
+
+      fireEvent.click(screen.getByRole("button", { name: "View TSV in Inspector" }));
+      expect(useUiStore.getState().inspectorData).toMatchObject({ variant: "artifact", versions: [{ content }] });
+    } finally {
+      createObjectURL.mockRestore();
+      download.mockRestore();
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 });

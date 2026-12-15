@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { citationNumberOf, numberCitations, referenceSections, referencesText, withReferences } from "./numbering";
+import { citationNumberOf, numberCitations, referenceSections, referencesText, splitReferenceSections, withReferences } from "./numbering";
 
 describe("numberCitations", () => {
   it("numbers by first citation and reuses a number for a source cited again", () => {
@@ -73,6 +73,23 @@ describe("referenceSections", () => {
 
   it("reads a Chinese heading as a reference list", () => {
     expect(referenceSections("正文。\n\n## 参考文献\n1. 张三")).toHaveLength(1);
+  });
+
+  it("ignores heading-shaped code and recognizes indented Markdown headings with CRLF", () => {
+    const text = '~~~md\r\n## References\r\n~~~\r\n\r\n  ## 参考文献： ###\r\n1. 张三\r\n\r\n  ## Appendix\r\nEnd.';
+    const sections = referenceSections(text);
+    expect(sections).toHaveLength(1);
+    expect(splitReferenceSections(text, sections)).toMatchObject({
+      body: '~~~md\r\n## References\r\n~~~\r\n\r\n  ## Appendix\r\nEnd.',
+      bibliography: '  ## 参考文献： ###\r\n1. 张三\r\n\r\n',
+    });
+  });
+
+  it("makes link definitions available to the body and bibliography", () => {
+    const text = "Read [methods][a].\n\n[a]: https://example.com/a\n\n## References\n- [Review][a] and [data][b].\n\n[b]: https://example.com/b";
+    const { body, bibliography } = splitReferenceSections(text, referenceSections(text));
+    expect(body).toContain("[b]: https://example.com/b");
+    expect(bibliography).toContain("[a]: https://example.com/a");
   });
 
   it("lets a nested heading stay inside the list", () => {
