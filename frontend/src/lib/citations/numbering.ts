@@ -50,7 +50,8 @@ export interface ReferenceOptions {
 const REFERENCE_TITLE = /^(?:references|bibliography|works cited|参考文献|引用文献|参考书目)\s*[:：]?$/i;
 const REFERENCE_WORD = /references|bibliography|works cited|参考文献|引用文献|参考书目/i;
 const referenceParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
-const ENTRY_LINE = /^([ \t]*)(?:\[(\d{1,3})\]|\d{1,3}[.)、]|[-*•])[ \t]+(.*)$/;
+const LIST_MARKER = /^(?:\d{1,9}[.)]|[-+*])[ \t]+/;
+const TEXT_MARKER = /^(?:\[\d{1,9}\]|\d{1,9}、|•)[ \t]+/;
 
 export interface ReferenceSection {
   /** Offset of the heading line. */
@@ -227,31 +228,89 @@ export function withReferences(markdown: string, options: ReferenceOptions = {})
   return shifted.length ? rewriteReferenceLists(out, shifted, numbering, options) : `${out.trimEnd()}\n\n${referencesText(numbering, options)}\n`;
 }
 
-/** Give every entry in an existing list the number the body gave its source,
- *  and append an entry for a source the list forgot. An entry that names no
- *  source the body cites is left exactly as written: it may be a note rather
- *  than a bibliography line, and dropping it would lose the answer's own text. */
-function rewriteReferenceLists(markdown: string, sections: ReferenceSection[], numbering: CitationNumbering, options: ReferenceOptions): string {
-  let out = markdown;
-  for (const section of [...sections].reverse()) out = rewriteReferenceList(out, section, numbering, options);
-  return out;
+interface ReferenceEntry {
+  start: number;
+  end: number;
+  number: number;
+  listItem: boolean;
 }
 
-function rewriteReferenceList(markdown: string, section: ReferenceSection, numbering: CitationNumbering, options: ReferenceOptions): string {
-  const covered = new Set<number>();
-  const rewritten = markdown.slice(section.start, section.end).split("\n").map((line) => {
-    const entry = ENTRY_LINE.exec(line);
-    if (!entry) return line;
-    const [, indent = "", , rest = ""] = entry;
-    const source = scanCitations(rest)[0];
-    if (!source) return line;
+/** Locate the prefixes the model wrote. The same entries drive the panel and
+ *  copied Markdown, including items with a DOI on a continuation line. */
+export function bibliographyEntries(markdown: string, numbering: CitationNumbering): ReferenceEntry[] {
+  if (!numbering.sources.length) return [];
+  const entries: ReferenceEntry[] = [];
+
+  function matchEntry(start: number, text: string, marker: RegExp, listItem: boolean, content: ReferenceNode) {
+    const prefix = marker.exec(text)?.[0];
+    if (!prefix) return;
+    let source: Pick<Citation, "kind" | "requested_id"> | undefined = scanCitations(text.slice(prefix.length))[0];
+    if (!source) {
+      const end = start + text.length;
+      walkReferenceNodes(content, node => {
+        const at = node.position?.start.offset;
+        if (!source && node.type === "link" && node.url && at !== undefined && at >= start && at < end) {
+          source = identifierFromUrl(node.url) ?? undefined;
+        }
+      });
+    }
+    if (!source) return;
     const number = numberFor(numbering, source.kind, source.requested_id);
-    if (number === null) return line;
-    covered.add(number);
-    return `${indent}[${number}] ${rest}`;
-  }).join("\n");
-  const missing = numbering.sources.filter((source) => !covered.has(source.number));
-  const atDocumentEnd = section.end >= markdown.length;
-  const tail = missing.length ? `${rewritten.replace(/\s*$/, "")}\n${missing.map((source) => referenceLine(source, options.details?.get(source.number))).join("\n")}${atDocumentEnd ? "" : "\n\n"}` : rewritten;
-  return `${markdown.slice(0, section.start)}${tail}${markdown.slice(section.end)}`;
+    if (number !== null) entries.push({ start, end: start + prefix.length, number, listItem });
+  }
+
+  walkReferenceNodes(referenceParser.parse(markdown), node => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    if (node.type === "listItem") {
+      const first = node.children?.[0];
+      const contentEnd = first?.type === "paragraph" ? first.position?.end.offset : undefined;
+      if (contentEnd !== undefined && first) matchEntry(start, markdown.slice(start, contentEnd), LIST_MARKER, true, first);
+    } else if (node.type === "paragraph") {
+      for (const line of markdown.slice(start, end).matchAll(/[^\r\n]+/g)) {
+        matchEntry(start + line.index, line[0], TEXT_MARKER, false, node);
+      }
+    }
+  });
+  return entries;
+}
+
+function replaceEntryMarkers(markdown: string, entries: ReferenceEntry[], marker: (number: number) => string): string {
+  let output = markdown;
+  for (const entry of [...entries].sort((left, right) => right.start - left.start)) {
+    output = output.slice(0, entry.start) + marker(entry.number) + output.slice(entry.end);
+  }
+  return output;
+}
+
+/** Text-style entries have their marker in the Markdown itself. Native list
+ *  markers are handled by the renderer so the original list stays intact. */
+export function formatBibliographyForDisplay(markdown: string, numbering: CitationNumbering): string {
+  const entries = bibliographyEntries(markdown, numbering).filter(entry => !entry.listItem);
+  return replaceEntryMarkers(markdown, entries, number => `\\[${number}\\] `);
+}
+
+/** Keep unmatched entries and append sources absent from the authored lists
+ *  once, after the last bibliography section. */
+function rewriteReferenceLists(markdown: string, sections: ReferenceSection[], numbering: CitationNumbering, options: ReferenceOptions): string {
+  const covered = new Set<number>();
+  const rewritten = sections.map(section => {
+    const text = markdown.slice(section.start, section.end);
+    const entries = bibliographyEntries(text, numbering);
+    for (const entry of entries) covered.add(entry.number);
+    return replaceEntryMarkers(text, entries, number => `[${number}] `);
+  });
+  const missing = numbering.sources.filter(source => !covered.has(source.number));
+  if (missing.length) {
+    const index = rewritten.length - 1;
+    const appended = missing.map(source => referenceLine(source, options.details?.get(source.number))).join("\n");
+    rewritten[index] = `${rewritten[index]!.trimEnd()}\n${appended}${sections[index]!.end < markdown.length ? "\n\n" : ""}`;
+  }
+  let output = markdown;
+  for (let index = sections.length - 1; index >= 0; index -= 1) {
+    const { start, end } = sections[index]!;
+    output = output.slice(0, start) + rewritten[index] + output.slice(end);
+  }
+  return output;
 }

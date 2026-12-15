@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { citationNumberOf, numberCitations, referenceSections, referencesText, splitReferenceSections, withReferences } from "./numbering";
+import { formatBibliographyForDisplay, citationNumberOf, numberCitations, referenceSections, referencesText, splitReferenceSections, withReferences } from "./numbering";
 
 describe("numberCitations", () => {
   it("numbers by first citation and reuses a number for a source cited again", () => {
@@ -234,4 +234,33 @@ describe("withReferences", () => {
     const text = "Body [1].\n\n## References\n1. 10.1000/alpha";
     expect(withReferences(text)).toBe(text);
   });
+});
+
+
+it("aligns textual markers and explicit resolver links with body numbers", () => {
+  const body = "See arXiv:2401.12345v2 and 10.1000/alpha.";
+  const bibliography = [
+    "## References",
+    "[9] Alpha. 10.1000/alpha",
+    "[4] Uncited arXiv:2401.12345v1.",
+    "",
+    "1. [Paper revision](https://arxiv.org/abs/2401.12345v2)",
+  ].join("\n");
+  const numbering = numberCitations(body);
+  expect(formatBibliographyForDisplay(bibliography, numbering)).toBe([
+    "## References",
+    "\\[2\\] Alpha. 10.1000/alpha",
+    "[4] Uncited arXiv:2401.12345v1.",
+    "",
+    "1. [Paper revision](https://arxiv.org/abs/2401.12345v2)",
+  ].join("\n"));
+  expect(withReferences(body + "\n\n" + bibliography)).toBe([
+    "See arXiv:2401.12345v2[1] and 10.1000/alpha[2].",
+    "",
+    "## References",
+    "[2] Alpha. 10.1000/alpha",
+    "[4] Uncited arXiv:2401.12345v1.",
+    "",
+    "[1] [Paper revision](https://arxiv.org/abs/2401.12345v2)",
+  ].join("\n"));
 });

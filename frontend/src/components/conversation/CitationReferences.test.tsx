@@ -1,3 +1,4 @@
+import { renderBlocks } from "./ConversationBlocks";
 import { TurnFooter } from "./TurnFooter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -176,4 +177,54 @@ it("reports a manual verification failure even if its list closed before the res
   finish();
   expect(await screen.findByRole("alert")).toHaveTextContent("[1] The check failed");
   expect(screen.queryByRole("list")).toBeNull();
+});
+
+
+it.each([false, true])("shows a bibliography-only retraction while collapsed (body citations: %s)", async (withBodyCitation) => {
+  const data = snapshot("found");
+  const gamma = {
+    ...data.citations[0]!,
+    id: "10.1000/gamma", title: "Gamma record", retraction: "retracted",
+  };
+  const alpha = { ...data.citations[0]!, id: "10.1000/alpha", bibliographic: "match" };
+  const answer = [
+    withBodyCitation ? "Read 10.1000/alpha." : "See the bibliography.",
+    "",
+    "## References",
+    "1. Gamma entry. 10.1000/gamma",
+    ...(withBodyCitation ? ["2. Alpha entry. 10.1000/alpha"] : []),
+  ].join("\n");
+  const verify = vi.fn();
+  const snapshotRead = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("/api/citations/snapshot")) {
+      snapshotRead(JSON.parse(String(init?.body)));
+      return Response.json({ citations: withBodyCitation ? [alpha, gamma] : [gamma], unprocessed: [] });
+    }
+    if (url.startsWith("/api/citations/verify")) {
+      verify(JSON.parse(String(init?.body)));
+      return Response.json({ citations: [gamma] });
+    }
+    return Response.json({ ok: true });
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    {renderBlocks([{ kind: "agent", id: "answer", parts: [{ id: "text", text: answer }] }], { cwd, sessionId: "session" })}
+  </QueryClientProvider>);
+
+  const toggle = screen.getByRole("button", { name: "References" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(/Gamma entry/)).toBeNull();
+  expect(await screen.findByText("Retraction notice found · 1")).toBeVisible();
+  expect(screen.getByText("Bibliographic mismatch · 1")).toBeVisible();
+  expect(snapshotRead).toHaveBeenCalledWith({ text: answer });
+
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("button", { name: /References \[\d+\]/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Source details · 10.1000/gamma" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Gamma record");
+  fireEvent.click(screen.getByText("Source details", { selector: "summary" }));
+  expect(screen.getByText(/The reference entry in the answer does not match/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(verify).toHaveBeenCalledWith({ ids: ["doi:10.1000/gamma"], refresh: true }));
 });

@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { citationResolver, useCitationCwd, useCitationInlineStyle, useCitationSource } from "@/lib/citations/citation-evidence";
 import { claimForTrigger } from "@/lib/citations/citation-claim";
 import { citationNumberForKey } from "@/lib/citations/numbering";
 import { cn } from "@/lib/ui";
 import { CitationCard } from "@/components/conversation/CitationCard";
-import { useCitationNumbering } from "./CitationNumbering";
+import { useBibliography, useCitationNumbering } from "./CitationNumbering";
 
 /** A preview closes this long after the pointer leaves, which is long enough to
  *  cross the gap onto the card; entering the card cancels it. */
@@ -32,10 +33,11 @@ function isIdentifierOnly(text: string, id: string): boolean {
  * style a link that is just the identifier reads as the document's own number,
  * and a link with meaningful words keeps them and gains the number beside it.
  */
-export function CitationRef({ href, citationKey, preserveLabel, children }: { href: string; citationKey?: string; preserveLabel?: boolean; children: React.ReactNode }) {
+export function CitationRef({ href, citationKey, children }: { href: string; citationKey?: string; children: React.ReactNode }) {
   const { t } = useTranslation();
   const cwd = useCitationCwd();
   const numbering = useCitationNumbering();
+  const bibliography = useBibliography();
   const style = useCitationInlineStyle(cwd);
   const number = numbering && citationKey ? citationNumberForKey(numbering, citationKey) : null;
   const [open, setOpen] = useState<"none" | "preview" | "pinned">("none");
@@ -46,8 +48,12 @@ export function CitationRef({ href, citationKey, preserveLabel, children }: { hr
   const trigger = useRef<HTMLElement | null>(null);
   const closeTimer = useRef<number | undefined>(undefined);
   const cardId = `citation-card-${useId().replace(/:/g, "")}`;
-  const evidence = useCitationSource(cwd, citationKey, open !== "none");
-  const reveal = (next: "preview" | "pinned") => { setClaim(claimForTrigger(trigger.current)); setOpen(next); };
+  const snapshotEvidence = citationKey ? bibliography?.snapshot?.bySource.get(citationKey) : undefined;
+  const sourceEvidence = useCitationSource(cwd, citationKey, open !== "none" && !snapshotEvidence);
+  const reveal = (next: "preview" | "pinned") => {
+    setClaim(bibliography ? "" : claimForTrigger(trigger.current));
+    setOpen(next);
+  };
 
   const cancelClose = () => { if (closeTimer.current !== undefined) { window.clearTimeout(closeTimer.current); closeTimer.current = undefined; } };
   const scheduleClose = () => {
@@ -66,14 +72,15 @@ export function CitationRef({ href, citationKey, preserveLabel, children }: { hr
   };
   const resolver = citationKey ? citationResolver(citationKey) : null;
   const text = textOf(children).trim();
-  const numberAsText = !preserveLabel && style === "number" && number !== null && Boolean(resolver) && isIdentifierOnly(text, resolver?.id ?? "");
+  const showDetails = Boolean(resolver) && (bibliography !== null || number !== null);
+  const numberAsText = !bibliography && style === "number" && number !== null && Boolean(resolver) && isIdentifierOnly(text, resolver?.id ?? "");
   const markerClass = "rounded px-0.5 font-mono text-[10px] align-super text-accent hover:bg-accent/10";
 
   return (
     <span
       className="inline-block"
       onPointerEnter={(event) => {
-        if (event.pointerType === "touch" || !number || !citationKey) return;
+        if (event.pointerType === "touch" || !showDetails) return;
         cancelClose();
         if (open === "none") reveal("preview");
       }}
@@ -103,22 +110,22 @@ export function CitationRef({ href, citationKey, preserveLabel, children }: { hr
           >[{number}]</a>
         : <>
             <a href={href} target="_blank" rel="noreferrer" className="underline decoration-dotted decoration-1 underline-offset-2 hover:text-accent">{children}</a>
-            {number !== null && citationKey && <button
+            {showDetails && <button
               ref={(element) => { trigger.current = element; }}
               type="button"
               aria-expanded={open !== "none"}
               aria-controls={cardId}
               aria-haspopup="dialog"
-              aria-label={t("conversation.references") + ` [${number}]`}
+              aria-label={bibliography ? `${t("citation.passage.details")} · ${resolver?.id}` : t("conversation.references") + ` [${number}]`}
               onClick={pin}
               className={cn("ml-1", markerClass, open !== "none" && "bg-accent/10")}
-            >[{number}]</button>}
+            >{bibliography ? <Info size={12} aria-hidden /> : `[${number}]`}</button>}
           </>}
-      {open !== "none" && number !== null && citationKey && <CitationCard
+      {open !== "none" && showDetails && citationKey && <CitationCard
         id={cardId}
         citationKey={citationKey}
         claim={claim}
-        evidence={evidence}
+        evidence={snapshotEvidence ?? sourceEvidence}
         focusOnOpen={open === "pinned"}
         trigger={trigger}
         onPointerEnter={cancelClose}

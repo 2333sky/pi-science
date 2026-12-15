@@ -2,11 +2,11 @@ import { useId, useMemo, useState, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import type { TurnArtifactItem } from "../../types/thread";
-import { withReferences, type CitationNumbering, type CitationReferenceDetail } from "../../lib/citations";
+import { formatBibliographyForDisplay, withReferences, type CitationNumbering, type CitationReferenceDetail } from "../../lib/citations";
 import { useCitationCwd, useCitationEvidence, type CitationEvidence, type CitationEvidenceSet } from "../../lib/citations/citation-evidence";
 import { MessageActions, type MessageQuoteTarget } from "./MessageActions";
 import { ReferenceList } from "./CitationReferences";
-import { CitationNumberingProvider } from "../markdown-viewer/CitationNumbering";
+import { BibliographyProvider } from "../markdown-viewer/CitationNumbering";
 import { MarkdownViewer, type CodeRunner } from "../markdown-viewer/MarkdownViewer";
 import type { PublishedReference } from "../../lib/artifacts/artifact-versions";
 import { ArtifactMiniCard, latestArtifactVersions, useReferencedArtifacts } from "./TurnArtifactStrip";
@@ -29,7 +29,7 @@ interface FooterProps {
 }
 
 export function TurnFooter(props: FooterProps) {
-  return props.numbering.sources.length ? <CitedFooter {...props} /> : <FooterContent {...props} />;
+  return props.numbering.sources.length || props.bibliographyKeys?.size ? <CitedFooter {...props} /> : <FooterContent {...props} />;
 }
 
 function CitedFooter(props: FooterProps) {
@@ -45,12 +45,15 @@ function referenceDetail(evidence: CitationEvidence | undefined): CitationRefere
   return { title: evidence?.title ?? null, authors: evidence?.authors ?? null, year: evidence?.year ?? null, venue: evidence?.journal ?? null, volume: evidence?.volume ?? null, issue: evidence?.issue ?? null, pages: evidence?.pages ?? null };
 }
 
-function EvidenceSummary({ numbering, snapshot }: { numbering: CitationNumbering; snapshot: CitationEvidenceSet }) {
+function EvidenceSummary({ numbering, bibliographyKeys, snapshot }: { numbering: CitationNumbering; bibliographyKeys?: ReadonlySet<string>; snapshot: CitationEvidenceSet }) {
   const { t } = useTranslation();
   const counts = new Map<string, number>();
   const add = (label: string) => counts.set(label, (counts.get(label) ?? 0) + 1);
-  for (const source of numbering.sources) {
-    const row = snapshot.bySource.get(`${source.kind}:${source.requested_ids[0]}`);
+  const keys = new Set(bibliographyKeys);
+  for (const source of numbering.sources) keys.add(`${source.kind}:${source.requested_ids[0]}`);
+  for (const key of snapshot.bySource.keys()) keys.add(key);
+  for (const key of keys) {
+    const row = snapshot.bySource.get(key);
     if (row?.retraction === "retracted") add(t("conversation.citationState.retracted"));
     if (row?.bibliographic === "mismatch") add(t("conversation.citationState.mismatch"));
     if (row?.version === "unconfirmed") add(t("conversation.versionWarning"));
@@ -83,6 +86,8 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, b
   const additionalReferences = useMemo(() => bibliographyKeys ? {
     sources: numbering.sources.filter(source => !bibliographyKeys.has(`${source.kind}:${source.requested_ids[0]}`)),
   } : numbering, [bibliographyKeys, numbering]);
+  const bibliographyText = useMemo(() => open === "references" && bibliography
+    ? formatBibliographyForDisplay(bibliography, numbering) : "", [open, bibliography, numbering]);
   const generated = useMemo(() => latestArtifactVersions(artifacts), [artifacts]);
   const failedArtifacts = generated.filter(item => item.state === "failed").length;
   const files = useReferencedArtifacts(probeText, cwd, artifacts.map(item => item.path));
@@ -127,7 +132,7 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, b
     {errors.size > 0 && <div role="alert" className="max-h-24 overflow-auto text-error-text [overflow-wrap:anywhere]" tabIndex={0}>
       {[...errors].map(([number, reason]) => <p key={number}>[{number}] {t("conversation.citationVerifyFailed", { reason })}</p>)}
     </div>}
-    {snapshot && <EvidenceSummary numbering={numbering} snapshot={snapshot} />}
+    {snapshot && <EvidenceSummary numbering={numbering} bibliographyKeys={bibliographyKeys} snapshot={snapshot} />}
     {failedArtifacts > 0 && <div role="status" className="text-error-text">
       {t("conversation.failedArtifacts", { count: failedArtifacts })}
     </div>}
@@ -143,9 +148,9 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, b
       {copyText && <div className="min-h-8 content-center first:mr-auto not-first:ml-auto"><MessageActions text={copyText} timestamp={timestamp} quote={quote} /></div>}
     </div>
     {open === "references" && (bibliography || snapshot) && <div id={id} tabIndex={0} className="turn-resource-panel">
-      {bibliography && <CitationNumberingProvider numbering={numbering}>
-        <MarkdownViewer codeRunner={codeRunner} codeChrome={false} pinnedReferences={pinnedReferences} preserveCitationLabels mode={streaming ? "streaming" : "final"}>{bibliography}</MarkdownViewer>
-      </CitationNumberingProvider>}
+      {bibliographyText && <BibliographyProvider numbering={numbering} snapshot={snapshot}>
+        <MarkdownViewer codeRunner={codeRunner} codeChrome={false} pinnedReferences={pinnedReferences} mode={streaming ? "streaming" : "final"}>{bibliographyText}</MarkdownViewer>
+      </BibliographyProvider>}
       {snapshot && <ReferenceList numbering={additionalReferences} snapshot={snapshot} onFailure={reportFailure} />}
     </div>}
     {open === "files" && !!files.items.length && <div id={id} tabIndex={0} className="turn-resource-panel flex flex-wrap gap-2">{files.items.map(card)}</div>}

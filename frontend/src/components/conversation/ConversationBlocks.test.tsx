@@ -268,10 +268,50 @@ describe("model-authored bibliographies", () => {
     const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
     expect(panel.getByRole("link", { name: "DOI" })).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
     expect(panel.queryByRole("link", { name: "10.1000/alpha" })).toBeNull();
-    expect(panel.getByRole("button", { name: "References [1]" })).toBeVisible();
+    expect(panel.getByText("[1]")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Source details · 10.1000/alpha" })).toBeVisible();
     expect(panel.getByRole("link", { name: "10.1000/gamma" })).toBeVisible();
     expect(panel.getByRole("link", { name: "10.1000/beta" })).toBeVisible();
     expect(panel.queryByRole("button", { name: "References [3]" })).toBeNull();
+  });
+
+  it("uses body citation numbering as the primary number in the panel and copy", () => {
+    const answer = [
+      "See 10.1000/alpha, then 10.1000/beta.",
+      "",
+      "## References",
+      "1. Beta (2021).",
+      "   10.1000/beta",
+      "2. Alpha (2020). 10.1000/alpha",
+      "3. Original uncited entry. 10.1000/gamma",
+    ].join("\n");
+    renderAnswer(answer);
+    expect(screen.getByRole("link", { name: "References [1]" })).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
+    expect(screen.getByRole("link", { name: "References [2]" })).toHaveAttribute("href", "https://doi.org/10.1000/beta");
+
+    fireEvent.click(screen.getByRole("button", { name: "References" }));
+    const beta = screen.getByText(/Beta \(2021\)/).closest("li")!;
+    const alpha = screen.getByText(/Alpha \(2020\)/).closest("li")!;
+    const uncited = screen.getByText(/Original uncited entry/).closest("li")!;
+    expect(beta).toHaveClass("list-none");
+    expect(alpha).toHaveClass("list-none");
+    expect(uncited).not.toHaveClass("list-none");
+    expect(beta).toHaveTextContent(/^\[2\]Beta/);
+    expect(alpha).toHaveTextContent(/^\[1\]Alpha/);
+    expect(uncited).not.toHaveTextContent(/\[3\]/);
+    expect(within(beta).getByRole("link")).toHaveAttribute("href", "https://doi.org/10.1000/beta");
+    expect(within(alpha).getByRole("link")).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith([
+      "See 10.1000/alpha[1], then 10.1000/beta[2].",
+      "",
+      "## References",
+      "[2] Beta (2021).",
+      "   10.1000/beta",
+      "[1] Alpha (2020). 10.1000/alpha",
+      "3. Original uncited entry. 10.1000/gamma",
+    ].join("\n"));
   });
 
   it("keeps a bibliography-only answer collapsed and copies it verbatim", () => {

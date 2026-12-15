@@ -2,6 +2,8 @@ import { isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { remarkCitations } from "@/lib/citations/remark-citations";
+import { bibliographyEntries, identifierFromUrl } from "@/lib/citations";
+import { useBibliography } from "./CitationNumbering";
 import { CitationRef } from "./CitationRef";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -472,7 +474,6 @@ export function MarkdownViewer({
   mode = "final",
   textScale = 1,
   pinnedReferences,
-  preserveCitationLabels,
 }: {
   children: string;
   className?: string;
@@ -482,12 +483,12 @@ export function MarkdownViewer({
   codeChrome?: boolean;
   mode?: MarkdownRenderMode;
   textScale?: number;
-  preserveCitationLabels?: boolean;
   /** Published versions the surrounding message owns, keyed by workspace path.
    *  A file link resolves to its own message's version, not the newest one. */
   pinnedReferences?: ReadonlyMap<string, PublishedReference>;
 }) {
   const s = STYLES[variant];
+  const bibliographyNumbering = useBibliography()?.numbering;
   const cwd = codeRunner?.cwd;
   const sessionId = codeRunner?.sessionId;
   const onOpenRun = codeRunner?.onOpenRun;
@@ -502,6 +503,12 @@ export function MarkdownViewer({
     () => normalizeMathInput(prepared.text, prepared.codeRanges),
     [prepared],
   );
+  const bibliographyNumbers = useMemo(() => {
+    if (!bibliographyNumbering) return undefined;
+    return new Map(bibliographyEntries(renderedValue, bibliographyNumbering)
+      .filter(entry => entry.listItem)
+      .map(entry => [entry.start, entry.number]));
+  }, [bibliographyNumbering, renderedValue]);
   const fenceIdentities = useStableFenceIdentities(renderedValue);
   const [codeExecutions, setCodeExecutions] = useState<Record<string, CodeExecution>>({});
   const inFlightExecutions = useRef(new Set<string>());
@@ -614,8 +621,10 @@ export function MarkdownViewer({
       const href = rawHref ?? "";
       // Citation links (bare DOIs/arXiv ids lifted by remarkCitations) keep
       // their text and gain a verified-evidence hover from cached snapshots.
-      const citationKey = (node?.properties as { dataCitation?: string } | undefined)?.dataCitation;
-      if (citationKey) return <CitationRef href={href} citationKey={citationKey} preserveLabel={preserveCitationLabels}>{children}</CitationRef>;
+      const bibliographySource = bibliographyNumbering && identifierFromUrl(href);
+      const citationKey = (node?.properties as { dataCitation?: string } | undefined)?.dataCitation
+        ?? (bibliographySource ? `${bibliographySource.kind}:${bibliographySource.requested_id}` : undefined);
+      if (citationKey) return <CitationRef href={href} citationKey={citationKey}>{children}</CitationRef>;
       if (context && FILE_HREF.test(href)) {
         return (
           <span
@@ -684,7 +693,17 @@ export function MarkdownViewer({
     },
     ul: ({ children }) => <ul className={s.ul}>{children}</ul>,
     ol: ({ children }) => <ol className={s.ol}>{children}</ol>,
-    li: ({ children }) => <li>{children}</li>,
+    li: ({ children, node }) => {
+      const start = node?.position?.start.offset;
+      const number = start === undefined ? undefined : bibliographyNumbers?.get(start);
+      if (number === undefined) return <li>{children}</li>;
+      return <li className="list-none">
+        <div className="flex items-baseline gap-1.5">
+          <span className="shrink-0 font-mono text-muted">[{number}]</span>
+          <div className="min-w-0">{children}</div>
+        </div>
+      </li>;
+    },
     h1: ({ children }) => <h1 className={s.h1}>{children}</h1>,
     h2: ({ children }) => <h2 className={s.h2}>{children}</h2>,
     h3: ({ children }) => <h3 className={s.h3}>{children}</h3>,
@@ -700,7 +719,7 @@ export function MarkdownViewer({
     ),
     th: ({ children, style }) => <th className={s.th} style={style}>{children}</th>,
     td: ({ children, style }) => <td className={cn(s.td, variant === "chat" && /^[+−-]?\d[\d,.]*(?:e[+-]?\d+)?%?$/i.test(reactText(children).trim()) && "text-right")} style={style}>{children}</td>,
-  }), [closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, pinnedReferences, preserveCitationLabels, runCode, s, sessionId, t, textScale, variant]);
+  }), [bibliographyNumbering, bibliographyNumbers, closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, pinnedReferences, runCode, s, sessionId, t, textScale, variant]);
   return (
     <div className={cn(s.root, className)} style={variant === "inspector" ? { fontSize: 15 * textScale } : undefined}>
       <MemoizedMarkdownRenderer value={renderedValue} components={components} renderMode={mode} />
