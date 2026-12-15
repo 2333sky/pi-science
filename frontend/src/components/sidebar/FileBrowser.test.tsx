@@ -17,8 +17,9 @@ const virtualTree = vi.hoisted(() => ({
 vi.mock("react-virtuoso", async () => {
   const { useImperativeHandle, useState } = await import("react");
   return {
-    Virtuoso: <T,>({ data, itemContent, ref }: {
+    Virtuoso: <T,>({ data, itemContent, computeItemKey, ref }: {
       data: T[];
+      computeItemKey: (index: number, item: T) => React.Key;
       itemContent: (index: number, item: T) => React.ReactNode;
       ref: React.Ref<{ scrollToIndex: (location: { index: number }) => void }>;
     }) => {
@@ -33,7 +34,7 @@ vi.mock("react-virtuoso", async () => {
       const visible = virtualTree.windowSize ? data.slice(start, start + virtualTree.windowSize) : data;
       return <>{visible.map((item, index) => {
         const rowIndex = start + index;
-        return <div key={rowIndex}>{itemContent(rowIndex, item)}</div>;
+        return <div key={computeItemKey(rowIndex, item)}>{itemContent(rowIndex, item)}</div>;
       })}</>;
     },
   };
@@ -1171,6 +1172,7 @@ describe("FileBrowser download menu", () => {
 
 describe("FileBrowser tree keyboard navigation", () => {
   it("supports ArrowRight/ArrowLeft expand/collapse/parent, Home/End, typeahead, and inline input isolation", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     files.directory.mockReset().mockImplementation(async (_cwd: string, subdir: string) => {
       if (!subdir) {
         return {
@@ -1210,6 +1212,7 @@ describe("FileBrowser tree keyboard navigation", () => {
     fireEvent.keyDown(alpha, { key: "ArrowRight" });
     const nested = await screen.findByRole("button", { name: "nested.py" }, { timeout: 500 });
     expect(alpha).toHaveAttribute("aria-expanded", "true");
+    await act(async () => vi.advanceTimersByTimeAsync(256));
 
     fireEvent.keyDown(alpha, { key: "ArrowRight" });
     expect(nested).toHaveFocus();
@@ -1223,8 +1226,16 @@ describe("FileBrowser tree keyboard navigation", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "zebra.csv" }), { clientX: 20, clientY: 20 });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }, { timeout: 500 }));
     const renameInput = await screen.findByRole("textbox", { name: "Rename" }, { timeout: 500 });
+    expect(screen.getByRole("tree").querySelector("[inert]")).toBeInTheDocument();
+    fireEvent.change(renameInput, { target: { value: "zebra-edited.csv" } });
     fireEvent.keyDown(renameInput, { key: "Home" });
     fireEvent.keyDown(renameInput, { key: "a" });
     expect(renameInput).toHaveFocus();
+
+    await act(async () => vi.advanceTimersByTimeAsync(256));
+    expect(screen.getByRole("tree").querySelector("[inert]")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Rename" })).toBe(renameInput);
+    expect(renameInput).toHaveFocus();
+    expect(renameInput).toHaveValue("zebra-edited.csv");
   });
 });

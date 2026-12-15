@@ -198,16 +198,17 @@ export function FileBrowser({
   // A row can be outside the Virtuoso window when Home/End or reveal asks for
   // it. Remember the request; the row's ref callback focuses it the moment it
   // mounts. No frame polling: mounting is the event.
-  const pendingRowFocusRef = useRef<{ path: string; waitingForReveal: boolean } | null>(null);
+  const pendingRowFocusRef = useRef<{ path: string; phase: "reveal" | "collapse" | "mount" } | null>(null);
   const cancelTreeRowFocus = useCallback(() => { pendingRowFocusRef.current = null; }, []);
   const requestTreeRowFocus = useCallback((path: string) => {
     const mountedRow = rowRefs.current.get(path);
     if (mountedRow?.isConnected) {
       pendingRowFocusRef.current = null;
       mountedRow.focus();
-      return;
+      return true;
     }
-    pendingRowFocusRef.current = { path, waitingForReveal: false };
+    pendingRowFocusRef.current = { path, phase: "mount" };
+    return false;
   }, []);
   const attachTreeRow = useCallback((path: string, node: HTMLButtonElement | null) => {
     if (!node) {
@@ -215,7 +216,7 @@ export function FileBrowser({
       return;
     }
     rowRefs.current.set(path, node);
-    if (pendingRowFocusRef.current?.path === path && !pendingRowFocusRef.current.waitingForReveal) {
+    if (pendingRowFocusRef.current?.path === path && pendingRowFocusRef.current.phase === "mount") {
       pendingRowFocusRef.current = null;
       node.focus();
     }
@@ -559,7 +560,7 @@ export function FileBrowser({
     const request = new AbortController();
     revealRequestRef.current = request;
     setRevealPath(null);
-    pendingRowFocusRef.current = { path: targetPath, waitingForReveal: true };
+    pendingRowFocusRef.current = { path: targetPath, phase: "reveal" };
     const parts = targetPath.split("/").filter(Boolean);
     const directoryParts = targetIsDirectory ? parts : parts.slice(0, -1);
     const ancestors = directoryParts.map((_, index) => directoryParts.slice(0, index + 1).join("/"));
@@ -599,7 +600,7 @@ export function FileBrowser({
 
   const toggleFolder = async (dirPath: string, interactive = true) => {
     setRevealPath(null);
-    if (pendingRowFocusRef.current?.waitingForReveal) cancelTreeRowFocus();
+    if (pendingRowFocusRef.current?.phase === "reveal") cancelTreeRowFocus();
 
     const isClosing = openFoldersRef.current.has(dirPath);
     const token = ++folderSequence.current;
@@ -622,7 +623,7 @@ export function FileBrowser({
       if (hidesEditor || (focusedPath && isTreeDescendant(focusedPath, dirPath))) {
         const ownsFocus = scroller?.contains(document.activeElement);
         setFocusedPath(dirPath);
-        if (ownsFocus) requestTreeRowFocus(dirPath);
+        if (ownsFocus) pendingRowFocusRef.current = { path: dirPath, phase: "collapse" };
       }
       // Reopening re-reads the directory. The motion snapshot is presentation only.
       setFolderStates((prev) => { const next = new Map(prev); next.delete(dirPath); return next; });
@@ -766,13 +767,31 @@ export function FileBrowser({
     setRevealPath(null);
     setLocatedPath(revealPath);
     const intent = pendingRowFocusRef.current;
-    if (intent?.path === revealPath && intent.waitingForReveal) {
+    if (intent?.path === revealPath && intent.phase === "reveal") {
       setFocusedPath(revealPath);
       requestTreeRowFocus(revealPath);
       virtuosoRef.current?.scrollToIndex({ index, align: "center" });
     }
     window.setTimeout(() => setLocatedPath((current) => current === revealPath ? null : current), 2_000);
   }, [cwd, normalizedSearch, readyCwd, requestTreeRowFocus, revealPath, rows]);
+
+  useLayoutEffect(() => {
+    const intent = pendingRowFocusRef.current;
+    if (intent?.phase !== "collapse") return;
+    const index = rows.findIndex(({ item, exiting }) =>
+      !exiting && item.kind === "entry" && treeRowKey(item.row) === intent.path);
+    const item = rows[index]?.item;
+    if (item?.kind !== "entry") {
+      cancelTreeRowFocus();
+      return;
+    }
+    setFocusedPath(item.row.path);
+    if (!requestTreeRowFocus(item.row.path)) {
+      // Virtuoso must use the new projection. The old index can refer to a
+      // sibling after the focused subtree disappears.
+      virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+    }
+  }, [cancelTreeRowFocus, requestTreeRowFocus, rows]);
 
   const focusTreeEntry = useCallback((index: number) => {
     const entriesList = displayedEntriesRef.current;

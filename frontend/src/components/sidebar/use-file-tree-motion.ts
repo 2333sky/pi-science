@@ -9,7 +9,8 @@ export const MAX_ANIMATED_TREE_ROWS = 40;
 interface Transition<T> {
   id: number;
   progress: number;
-  target: number;
+  target: 0 | 1;
+  waitingForListing: boolean;
   snapshot: readonly T[];
 }
 
@@ -32,18 +33,20 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     let changed = false;
     for (const [path, transition] of transitions.current) {
       const { target, id } = transition;
+      if (transition.progress === target && transition.waitingForListing) continue;
       transition.progress = target
         ? Math.min(1, transition.progress + elapsed)
         : Math.max(0, transition.progress - elapsed);
       root.current?.style.setProperty(`--tree-motion-${id}`, `${transition.progress}fr`);
-      if (transition.progress === target) {
+      if (transition.progress === target && !transition.waitingForListing) {
         transitions.current.delete(path);
         root.current?.style.removeProperty(`--tree-motion-${id}`);
         changed = true;
       }
     }
     if (changed) setRevision((value) => value + 1);
-    frame.current = transitions.current.size ? requestAnimationFrame(animate) : 0;
+    const moving = [...transitions.current.values()].some(({ progress, target }) => progress !== target);
+    frame.current = moving ? requestAnimationFrame(animate) : 0;
   }, [root]);
 
   const clear = useCallback(() => {
@@ -73,7 +76,7 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     setRevision((value) => value + 1);
   };
 
-  const run = (path: string, target: number, snapshot: readonly T[] = [], listingReady = false) => {
+  const run = (path: string, target: 0 | 1, snapshot: readonly T[] = [], listingReady = false) => {
     const existing = transitions.current.get(path);
     if (!enabled || snapshot.length > MAX_ANIMATED_TREE_ROWS) {
       stop(path);
@@ -85,9 +88,16 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
       transitions.current.delete(child);
       root.current?.style.removeProperty(`--tree-motion-${id}`);
     }
-    const transition = existing ?? { id: nextId.current++, progress: 1 - target, target, snapshot };
+    // A reversed snapshot can reach full height while the request is still pending.
+    // Keep it inert at that height and hand it over to the fresh listing in the same render.
+    if (listingReady && existing?.progress === 1) {
+      stop(path);
+      return;
+    }
+    const transition = existing ?? { id: nextId.current++, progress: 1 - target, target, snapshot, waitingForListing: false };
     if (listingReady || (!target && snapshot.length)) transition.snapshot = snapshot;
     transition.target = target;
+    transition.waitingForListing = target === 1 && !listingReady && transition.snapshot.length > 0;
     transitions.current.set(path, transition);
     root.current?.style.setProperty(`--tree-motion-${transition.id}`, `${transition.progress}fr`);
     setRevision((value) => value + 1);

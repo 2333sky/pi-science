@@ -157,6 +157,113 @@ test("file tree guides and height transitions track active paths, input and moti
   await expect(first).toHaveCount(0);
 });
 
+test("keeps a reversed subtree in place while a fresh listing is pending", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-light", "exercise the height handoff in desktop Chromium");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const original = files("a", 8);
+  const fresh = [...original.slice(1), { ...original[0], name: "updated.txt", path: "a/updated.txt" }];
+  let releaseResponse!: () => void;
+  const responseGate = new Promise<void>((resolve) => { releaseResponse = resolve; });
+  let visits = 0;
+  await page.route("**/api/files?*", async (route) => {
+    const path = new URL(route.request().url()).searchParams.get("subdir");
+    if (path !== "a") return route.fulfill({ json: [folder("a"), folder("b")] });
+    if (++visits === 1) return route.fulfill({ json: original });
+    await responseGate;
+    await route.fulfill({ json: fresh });
+  });
+  await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
+  const tree = page.getByRole("tree");
+  const a = row(tree, "a");
+  const below = () => row(tree, "b").evaluate((element) => element.getBoundingClientRect().top);
+  const snapshots = tree.locator("[inert][aria-hidden='true']");
+  await expect(a).toBeVisible();
+  await page.clock.install({ time: new Date(FIXED_NOW) });
+  await page.clock.pauseAt(new Date(new Date(FIXED_NOW).getTime() + 1000));
+  const initial = await below();
+  await a.dispatchEvent("click");
+  await expect(row(tree, original[0]!.path)).toBeVisible();
+  await page.clock.runFor(256);
+  // Expire the cached listing without running the background polling timer.
+  await page.clock.setSystemTime(new Date(new Date(FIXED_NOW).getTime() + 10_000));
+  const fullHeight = await below();
+  expect(fullHeight - initial).toBe(8 * 32);
+  await a.dispatchEvent("click");
+  await expect(snapshots).toHaveCount(8);
+  await page.clock.runFor(128);
+  let previous = await below();
+  expect(previous).toBeLessThan(fullHeight);
+  expect(previous).toBeGreaterThan(initial);
+
+  await a.dispatchEvent("click");
+  await expect.poll(() => visits, { timeout: 5_000 }).toBe(2);
+  expect(await below()).toBe(previous);
+  for (let frame = 0; frame < 32; frame += 1) {
+    await page.clock.runFor(16);
+    const top = await below();
+    expect(top).toBeGreaterThanOrEqual(previous);
+    expect(top).toBeLessThanOrEqual(fullHeight);
+    previous = top;
+    expect(await snapshots.count()).toBe(8);
+    expect(await tree.getByRole("treeitem").count()).toBe(2);
+  }
+  expect(previous).toBe(fullHeight);
+
+  releaseResponse();
+  await expect(row(tree, "a/updated.txt")).toBeVisible();
+  await expect(snapshots).toHaveCount(0);
+  await expect(tree.getByRole("treeitem")).toHaveCount(10);
+  await expect(row(tree, original[0]!.path)).toHaveCount(0);
+  await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+  expect(await below()).toBe(fullHeight);
+  await page.clock.runFor(256);
+  expect(await below()).toBe(fullHeight);
+});
+
+test("collapsing an offscreen sticky folder restores keyboard focus with a long sibling", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-light", "exercise focus recovery in a real virtual tree");
+  await mockTree(page, {
+    "": [folder("a"), folder("b")],
+    a: [folder("a/compact")],
+    "a/compact": files("a/compact", 1500),
+    b: files("b", 1500),
+  });
+  await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
+  const tree = page.getByRole("tree");
+  const scroller = tree.locator('[data-virtuoso-scroller="true"]');
+  const b = row(tree, "b");
+  await b.click();
+  await expect(row(tree, "b/sample-0000.txt")).toBeVisible();
+  await row(tree, "a").click();
+  await expect(row(tree, "a/compact/sample-0000.txt")).toBeVisible();
+
+  await scrollTree(scroller, 32 * 400);
+  const stickyA = sticky(tree).filter({ hasText: "a/compact" });
+  await expect(stickyA).toBeVisible();
+  await expect(row(tree, "a/compact")).toHaveCount(0);
+  const deepFile = row(tree, "a/compact/sample-0402.txt");
+  await deepFile.focus();
+  await expect(deepFile).toBeFocused();
+  await stickyA.click();
+
+  const collapsed = row(tree, "a");
+  await expect(collapsed).toHaveAttribute("aria-expanded", "false");
+  await expect(collapsed).toBeFocused();
+  await collapsed.press("ArrowDown");
+  await expect(b).toBeFocused();
+
+  // Pointer operation of the sticky overlay must also preserve focus outside the tree.
+  await collapsed.click();
+  await expect(row(tree, "a/compact/sample-0000.txt")).toBeVisible();
+  await scrollTree(scroller, 32 * 400);
+  await expect(stickyA).toBeVisible();
+  const search = page.getByRole("searchbox");
+  await search.focus();
+  await stickyA.click();
+  await expect(stickyA).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
 test.describe("touch file tree", () => {
   test.use({ hasTouch: true, isMobile: true });
   for (const theme of ["light", "dark"]) {
