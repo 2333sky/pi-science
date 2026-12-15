@@ -201,6 +201,7 @@ export function SettingsContent({ scope, onClose }: { scope: string | null; onCl
       title={t(activeTab.titleKey)}
       scope={<><Icon icon={scopeIcon} size={13} className="shrink-0" />{t(scopeLabel)}</>}
       navigation={navigation}
+      isNarrow={isNarrow}
       mobileMenuOpen={mobileMenuOpen}
       onBack={() => { setMobileMenuOpen(true); focusTab(tab); }}
       onClose={onClose}

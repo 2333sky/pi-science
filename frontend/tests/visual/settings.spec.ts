@@ -233,4 +233,32 @@ test("mobile settings keep keyboard focus and the same draft across the desktop 
   expect(await host?.evaluate((element) => element.isConnected)).toBe(true);
   await dialog.getByRole("button", { name: "Back to settings" }).click();
   await expect(dialog.getByRole("tab", { name: "Web access" })).toBeFocused();
+
+  await page.keyboard.press("Shift+Tab");
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(close).toBeFocused();
+  await key.focus();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("tab", { name: "Web access" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("settings restores focus to the content when desktop navigation becomes hidden", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const general = dialog.getByRole("tab", { name: "General & appearance" });
+  await general.click();
+  await general.focus();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("tabpanel")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Back to settings" })).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(general).toBeFocused();
 });

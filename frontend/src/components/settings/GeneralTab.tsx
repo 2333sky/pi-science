@@ -1,7 +1,7 @@
 import { Section } from "./Section";
 import { SettingsRow } from "./SettingsRow";
 import { useSyncExternalStore } from "react";
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Monitor, Moon, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { shippedLocales } from "../../i18n/config";
 import { cn, resolveSystemTheme, subscribeSystemTheme, useUiStore } from "../../lib/ui";
@@ -13,7 +13,7 @@ const THEMES = [{ value: "system", icon: Monitor }, { value: "light", icon: Sun 
 function ThemePreviewThumb({ mode, resolvedSystem }: { mode: "system" | "light" | "dark"; resolvedSystem: string }) {
   if (mode === "system") {
     return (
-      <div aria-hidden="true" data-theme={resolvedSystem} className="relative flex h-[76px] overflow-hidden rounded-small border border-border">
+      <div aria-hidden="true" data-theme={resolvedSystem} className="relative flex h-[76px] overflow-hidden rounded-small">
         {/* Left half: crisp light workbench */}
         <div data-astryx-theme={piScienceTheme.name} data-theme="light" className="flex w-1/2 overflow-hidden bg-bg">
           <div className="flex w-6 shrink-0 flex-col gap-1.5 border-r border-faint bg-sidebar p-1.5">
@@ -47,7 +47,7 @@ function ThemePreviewThumb({ mode, resolvedSystem }: { mode: "system" | "light" 
     );
   }
   return (
-    <div aria-hidden="true" data-astryx-theme={piScienceTheme.name} data-theme={mode} className="flex h-[76px] overflow-hidden rounded-small border border-border bg-bg">
+    <div aria-hidden="true" data-astryx-theme={piScienceTheme.name} data-theme={mode} className="flex h-[76px] overflow-hidden rounded-small bg-bg">
       <div className="flex w-11 shrink-0 flex-col gap-1.5 border-r border-faint bg-sidebar p-2">
         <div className="flex items-center gap-1">
           <span className="h-2.5 w-2.5 rounded-[4px] bg-accent" />
@@ -98,20 +98,13 @@ export function GeneralTab() {
                   "group rounded-card p-3 text-left outline-none transition-[background-color,box-shadow] duration-fast ease-standard focus-visible:ring-2 focus-visible:ring-accent",
                   active
                     ? "bg-accent-soft ring-1 ring-accent-border"
-                    : "bg-surface-2 ring-1 ring-border hover:bg-surface-hover",
+                    : "bg-surface-2 hover:bg-surface-hover",
                 )}
               >
                 <ThemePreviewThumb mode={value} resolvedSystem={systemTheme} />
-                <span className="mt-2.5 flex items-center justify-between gap-2 text-ui-label font-medium text-text">
-                  <span className="flex items-center gap-1.5">
-                    <ThemeIcon size={14} className={active ? "text-accent" : "text-muted"} />
-                    {t(`settings.appearance.${value}`)}
-                  </span>
-                  {active && (
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-fg">
-                      <Check size={10} strokeWidth={2.5} />
-                    </span>
-                  )}
+                <span className="mt-2.5 flex items-center gap-1.5 text-ui-label font-medium text-text">
+                  <ThemeIcon size={14} className={active ? "text-accent" : "text-muted"} />
+                  {t(`settings.appearance.${value}`)}
                 </span>
               </button>
             );

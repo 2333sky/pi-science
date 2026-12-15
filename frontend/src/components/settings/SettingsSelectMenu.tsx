@@ -30,7 +30,7 @@ const TRIGGER_CLASSES: Record<SettingsSelectVariant, string> = {
   row: TRIGGER_ROW,
   field: TRIGGER_FIELD,
   compact: TRIGGER_COMPACT,
-  settings: "settings-field border-0 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent aria-expanded:bg-surface-hover md:text-end",
+  settings: "settings-field border-0 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent aria-expanded:bg-surface-hover",
 };
 
 /** Select menu backed by Astryx DropdownMenu and DropdownMenuRadioGroup/RadioItem.
@@ -45,6 +45,7 @@ export function SettingsSelectMenu({
   disabled = false,
   variant = "row",
   align,
+  desktopValueAlign = "end",
   autoFocus = false,
   searchable = false,
   maxVisibleOptions,
@@ -63,6 +64,7 @@ export function SettingsSelectMenu({
   disabled?: boolean;
   variant?: SettingsSelectVariant;
   align?: "start" | "center" | "end";
+  desktopValueAlign?: "start" | "end";
   autoFocus?: boolean;
   searchable?: boolean;
   maxVisibleOptions?: number;
@@ -91,6 +93,7 @@ export function SettingsSelectMenu({
   const normalizedQuery = useDeferredValue(query.trim().toLowerCase());
   const isOpen = open && !disabled;
   const isSettings = variant === "settings";
+  const alignValueToEnd = isSettings && desktopValueAlign === "end";
 
   const results = useMemo(() => {
     const matches: SettingsSelectOption[] = [];
@@ -195,7 +198,7 @@ export function SettingsSelectMenu({
           aria-label={`${ariaLabel}: ${display}`}
           disabled={disabled}
           autoFocus={autoFocus}
-          className={cn(TRIGGER_BASE, TRIGGER_CLASSES[variant], className)}
+          className={cn(TRIGGER_BASE, TRIGGER_CLASSES[variant], alignValueToEnd && "md:text-end", className)}
         >
           <span className="min-w-0 flex-1 truncate">{display}</span>
           <ChevronDown
@@ -225,12 +228,12 @@ export function SettingsSelectMenu({
                 <DropdownMenuRadioItem
                   key={option.value}
                   value={option.value}
-                  label={<span className={cn("block whitespace-normal [overflow-wrap:anywhere]", isSettings && "md:text-end")}>{option.label}</span>}
+                  label={<span className={cn("block whitespace-normal [overflow-wrap:anywhere]", alignValueToEnd && "md:text-end")}>{option.label}</span>}
                   endContent={
-                    option.hint || checked || isSettings ? (
+                    option.hint || checked || alignValueToEnd ? (
                       <span className="settings-select-end flex min-w-0 shrink items-center gap-2" aria-hidden="true">
                         {option.hint && <span className="max-w-[9rem] min-w-0 whitespace-normal font-mono text-ui-caption text-muted [overflow-wrap:anywhere]">{option.hint}</span>}
-                        {(checked || isSettings) && <Check size={14} strokeWidth={2.25} className={cn("shrink-0 text-accent", !checked && "invisible hidden md:block")} />}
+                        {(checked || alignValueToEnd) && <Check size={14} strokeWidth={2.25} className={cn("shrink-0 text-accent", !checked && "invisible hidden md:block")} />}
                       </span>
                     ) : undefined
                   }

@@ -32,9 +32,14 @@ it.each([
 ])("adds and revokes a permission for %s", async (domain, savedDomain) => {
   render(<SettingsDraftProvider><NetworkTab /></SettingsDraftProvider>);
   await screen.findByText("No domain permissions have been added.");
-  expect(screen.getByText(/including every path on that endpoint/)).toBeVisible();
-  expect(screen.getByText(/Tunnels can carry raw TCP; the proxy does not verify a TLS handshake/)).toBeVisible();
-  fireEvent.change(screen.getByLabelText("HTTP(S) URL, hostname or private IPv4 address"), { target: { value: domain } });
+  expect(screen.getByText(/Block rules take precedence/)).toBeVisible();
+  const details = screen.getByText("Address and tunnel rules");
+  const urlRule = screen.getByText(/A URL matches all paths/);
+  expect(urlRule).not.toBeVisible();
+  fireEvent.click(details);
+  expect(urlRule).toBeVisible();
+  expect(screen.getByText(/does not verify the TLS handshake/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Destination address"), { target: { value: domain } });
   const profile = screen.getByRole("button", { name: /^Applies to:/ });
   fireEvent.pointerDown(profile); fireEvent.click(profile);
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Local MCP" }));
@@ -49,10 +54,10 @@ it.each([
 it("shows server validation errors without losing the user's input", async () => {
   render(<SettingsDraftProvider><NetworkTab /></SettingsDraftProvider>); await screen.findByText("No domain permissions have been added.");
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Domain is blocked by the operator network policy" }), { status: 400, headers: { "Content-Type": "application/json" } })));
-  fireEvent.change(screen.getByLabelText("HTTP(S) URL, hostname or private IPv4 address"), { target: { value: "pastebin.com" } });
+  fireEvent.change(screen.getByLabelText("Destination address"), { target: { value: "pastebin.com" } });
   fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Domain is blocked");
-  expect(screen.getByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("pastebin.com");
+  expect(screen.getByLabelText("Destination address")).toHaveValue("pastebin.com");
 });
 
 it("keeps the loaded rules and re-enables the form when a mutation fails", async () => {
@@ -61,13 +66,13 @@ it("keeps the loaded rules and re-enables the form when a mutation fails", async
   render(<SettingsDraftProvider><NetworkTab /></SettingsDraftProvider>);
   expect(await screen.findByText("existing.example.org")).toBeVisible();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Network policy service is unavailable" }), { status: 503, headers: { "Content-Type": "application/json" } })));
-  fireEvent.change(screen.getByLabelText("HTTP(S) URL, hostname or private IPv4 address"), { target: { value: "pastebin.com" } });
+  fireEvent.change(screen.getByLabelText("Destination address"), { target: { value: "pastebin.com" } });
   fireEvent.click(screen.getByRole("button", { name: "Save permission" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Network policy service is unavailable");
   // A failed mutation owns only its error and busy flag: the loaded config, the
   // typed domain, and the row actions must all survive it.
   expect(screen.getByText("existing.example.org")).toBeVisible();
-  expect(screen.getByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("pastebin.com");
+  expect(screen.getByLabelText("Destination address")).toHaveValue("pastebin.com");
   await waitFor(() => expect(screen.getByRole("button", { name: "Save permission" })).not.toBeDisabled());
   expect(screen.getByRole("button", { name: "Remove existing.example.org" })).not.toBeDisabled();
 });

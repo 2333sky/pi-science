@@ -116,11 +116,11 @@ export function NativeModelSettings({ onConfigReload }: { onConfigReload?: () =>
           <button className={`${primary} settings-control shrink-0`} disabled={!canConnect} onClick={() => setDialog({ kind: "connect", revision: revision! })}><PlugZap size={14} className="mr-1.5 inline" />{t("settings.models.connect")}</button>
         </div>}
       </div>
-      {canConnect && connected.length === 0 && <div className="settings-studio-card rounded-card px-6 py-12 text-center"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-card bg-accent-soft text-accent"><PlugZap size={20} /></div><p className="text-ui-body font-semibold text-text">{t("settings.models.emptyTitle")}</p><p className="mx-auto mt-1.5 max-w-[44ch] text-ui-caption leading-relaxed text-muted">{t("settings.models.emptyDescription")}</p><button className={`${primary} settings-control mt-5`} onClick={() => setDialog({ kind: "connect", revision: revision! })}>{t("settings.models.connectService")}</button></div>}
+      {canConnect && connected.length === 0 && <div className="settings-studio-card rounded-card px-6 py-12 text-center"><div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-card bg-accent-soft text-accent"><PlugZap size={20} /></div><p className="text-ui-body font-semibold text-text">{t("settings.models.emptyTitle")}</p><button className={`${primary} settings-control mt-5`} onClick={() => setDialog({ kind: "connect", revision: revision! })}>{t("settings.models.connectService")}</button></div>}
       {connected.length > 0 && !providers.length && <p className="text-ui-caption text-muted">{t("settings.redesign.noMatchingModels")}</p>}
-      <div className="divide-y divide-faint border-y border-faint">
+      {providers.length > 0 && <div className="divide-y divide-faint border-y border-faint">
         {providers.slice(currentPage * 20, (currentPage + 1) * 20).map((provider) => <ServiceCard key={provider.id} provider={provider} search={search} open={Boolean(expanded[provider.id])} onToggle={() => setExpanded((v) => ({ ...v, [provider.id]: !v[provider.id] }))} onDialog={(kind) => { document.querySelector<HTMLElement>(`[data-provider-actions="${CSS.escape(provider.id)}"]`)?.focus(); setDialog({ kind, provider }); }} />)}
-      </div>
+      </div>}
       {providers.length > 20 && <div className="flex gap-2"><button className={button} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("settings.redesign.previousPage")}</button><button className={button} disabled={(currentPage + 1) * 20 >= providers.length} onClick={() => setPage(currentPage + 1)}>{t("settings.redesign.nextPage")}</button></div>}
     </section>
     {dialog?.kind === "connect" && <ConnectModelService providers={catalog.data?.providers ?? []} revision={dialog.revision} onClose={() => setDialog(null)} onSaved={committed} onFailure={failed} />}

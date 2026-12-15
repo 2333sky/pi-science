@@ -13,7 +13,6 @@ import { useSettingsAutosave } from "./useSettingsAutosave";
 type WebSettings = { search_enabled: boolean; fetch_enabled: boolean; provider: string; api_keys: Record<string, boolean> };
 const providers = ["auto", "exa", "brave", "tavily", "perplexity", "jina", "deepseek"];
 const providerHelp = new Map([
-  ["auto", "settings.webSearch.providerHelp"],
   ["exa", "settings.webSearch.exaHelp"],
   ["deepseek", "settings.webSearch.deepseekHelp"],
 ]);
@@ -76,13 +75,13 @@ export function WebSearchTab() {
     {error && <p role="alert" className="text-ui-label text-error-text">{error}</p>}
     {!data && !error && <p role="status">{t("common.loading")}</p>}
     {data && <div className="space-y-7">
-      <Section title={t("settings.webSearch.tools")} variant="list">
+      <Section variant="list">
           <SettingsRow label={t("settings.webSearch.searchEnabled")} inline><SettingsToggle label={t("settings.webSearch.searchEnabled")} checked={data.search_enabled} disabled={busy} onChange={(search_enabled) => change({ search_enabled })} /></SettingsRow>
           <SettingsRow label={t("settings.webSearch.fetchEnabled")} inline><SettingsToggle label={t("settings.webSearch.fetchEnabled")} checked={data.fetch_enabled} disabled={busy} onChange={(fetch_enabled) => change({ fetch_enabled })} /></SettingsRow>
       </Section>
       {(data.search_enabled || data.fetch_enabled) && <Section>
         <SettingsRow label={t("settings.webSearch.provider")}>
-          <SettingsSelectMenu variant="settings" className="settings-row-field" ariaLabel={t("settings.webSearch.provider")} value={data.provider} disabled={busy} onSelect={(provider) => change({ provider })} options={providers.map((provider) => ({ value: provider, label: provider === "auto" ? t("settings.webSearch.auto") : provider === "deepseek" ? "DeepSeek" : provider === "exa" ? "Exa" : provider === "jina" ? "Jina" : provider[0]!.toUpperCase() + provider.slice(1) }))} />
+          <SettingsSelectMenu variant="settings" desktopValueAlign="start" className="settings-row-field" ariaLabel={t("settings.webSearch.provider")} value={data.provider} disabled={busy} onSelect={(provider) => change({ provider })} options={providers.map((provider) => ({ value: provider, label: provider === "auto" ? t("settings.webSearch.auto") : provider === "deepseek" ? "DeepSeek" : provider === "exa" ? "Exa" : provider === "jina" ? "Jina" : provider[0]!.toUpperCase() + provider.slice(1) }))} />
         </SettingsRow>
         {helpKey && <p className="mt-2 text-xs leading-5 text-muted">{t(helpKey)}</p>}
         {data.provider !== "auto" && <div className="mt-4 space-y-2">

@@ -10,18 +10,18 @@ import { ExecutionPermissions } from "./ExecutionPermissions";
 
 export function AgentTab({ config, loading, error, scope, saving, onSave, onRefreshContext, onOpenModels }: { config: SettingsConfig | null; loading: boolean; error: string | null; scope: string | null; saving: boolean; onSave: (enabled: boolean, threshold: number) => Promise<void>; onRefreshContext: () => Promise<void>; onOpenModels?: () => void }) {
   const { t } = useTranslation();
-  return <div className="space-y-8">
+  return <div className="space-y-7">
     <ApprovalPreferences />
     <DefaultModelSelection scope={scope} onCommitted={onRefreshContext} onOpenModels={onOpenModels} />
     <Section title={t("settings.navigation.citations")} variant="list">
       <CitationAutoVerifySettings enabled={config?.citation_auto_verify === true} onSaved={onRefreshContext} />
       <CitationInlineStyleSettings style={config?.citation_inline_style === "identifier" ? "identifier" : "number"} onSaved={onRefreshContext} />
     </Section>
-    <div>
+    {(loading || error || config) && <div className="space-y-2">
       {loading && <p role="status" className="text-ui-caption text-muted">{t("settings.selection.contextLoading")}</p>}
       {error && <p role="alert" className="text-ui-caption text-error-text">{t("settings.selection.contextError", { error })}<button type="button" onClick={() => void onRefreshContext().catch(() => undefined)} className="ml-2 min-h-9 px-2 text-link">{t("settings.redesign.retryLoad")}</button></p>}
       {config && <ContextManagementSection config={config} saving={saving} onSave={onSave} />}
-    </div>
+    </div>}
     <ExecutionPermissions cwd={scope} />
   </div>;
 }

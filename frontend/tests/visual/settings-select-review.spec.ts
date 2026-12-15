@@ -104,6 +104,7 @@ test("searchable model menu expands and wraps long model names", async ({ page }
   await dialog.getByRole("tab", { name: "Agent behavior", exact: true }).click();
   const trigger = dialog.getByRole("button", { name: /^Default model: / });
   await expect(trigger).toBeEnabled();
+  await expect(trigger.locator("span").first()).toHaveCSS("text-align", "left");
   await trigger.click();
   const menu = page.getByRole("menu", { name: "Default model", exact: true });
   await expect(menu).toBeVisible();
@@ -114,6 +115,7 @@ test("searchable model menu expands and wraps long model names", async ({ page }
   const option = menu.getByRole("menuitemradio", { name: longLabel });
   await expect(option).toBeVisible();
   const label = option.getByText(longLabel, { exact: true });
+  await expect(label).toHaveCSS("text-align", "start");
   expect(await label.evaluate((element) => {
     const style = getComputedStyle(element);
     return element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().height > parseFloat(style.lineHeight) * 1.5;

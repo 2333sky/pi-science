@@ -180,8 +180,8 @@ workflow and record structure.
 ## Settings
 
 Settings uses one floating Astryx Dialog and one active page. At 768 px and
-above, the window is at most 1000 px wide, with a 224 px navigation column,
-32–40 px content insets, and a 24 px page title. The navigation and page may
+above, the window is at most 940 px wide, with a 224 px navigation column,
+32–40 px content insets, and a 24 px page title. Height is capped at 720 px and 88% of the viewport. The navigation and page may
 scroll independently. A solid sticky header keeps the page title, configuration
 scope, and close action in view. Title and content share the same inset.
 Below 768 px the same dialog opens as a full-screen sheet with a separate
@@ -201,8 +201,8 @@ edge. Keep previews self-contained. Existing Research tools managers can opt
 into their card treatment. Use 16 px section headings, 14 px labels, and
 12–13 px supporting text. Standard rows are at least 56 px high. Desktop
 fields are 36 px high and share a right edge. Settings dropdowns use a filled
-trigger without an outline border and align the value and option labels to the
-right on desktop. On narrow sheets, fields stack, dropdown text aligns to the
+trigger without an outline border. Short preference values align right on
+desktop. Technical names align left while their controls share a right edge. On narrow sheets, fields stack, dropdown text aligns to the
 left, and interactive targets retain their mobile size. The Settings palette refers to
 the existing sidebar, surface, divider, control, and accent tokens in both
 themes. Selected navigation uses a single cobalt tint and a foreground with

@@ -84,8 +84,8 @@ export function ProgressTab({ config }: { config?: Pick<SettingsConfig, "progres
             <div className="min-w-24 flex-1">
               <SettingsSelectMenu variant="settings" align="end" ariaLabel={t(slot.labelKey)} value={draft.patterns[slot.id]} options={patternsForSlot(slot.id).map((pattern) => ({ value: pattern.id, label: t(pattern.labelKey) }))} onSelect={(value) => updateProgressPattern(slot.id, value as ProgressAppearance["patterns"][ProgressSlot])} />
             </div>
-            <span className="flex min-h-8 min-w-10 items-center justify-center rounded-small border border-faint px-2 text-accent">
-              <ProgressVisual slot={slot.id} config={draft} compact state="running" text={t(slot.sampleKey)} />
+            <span className="flex min-h-9 min-w-12 items-center justify-center rounded-input bg-accent-soft px-2 text-accent">
+              <ProgressVisual slot={slot.id} config={draft} compact state="running" activityState={slot.id === "currentActivity" ? "research" : undefined} text={t(slot.sampleKey)} />
             </span>
           </div>
         </SettingsRow>)}

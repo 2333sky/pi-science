@@ -250,22 +250,22 @@ export function ComputeSettings({ workspaceCwd }: ComputeSettingsProps) {
         })}
       </Section>
 
-      <Section title={t("settings.computePage.connection")} variant="list">
+      <Section title={t("settings.computePage.newMachine")} variant="list">
         <SettingsRow label={t("settings.computePage.label")} htmlFor="compute-label">
           <input id="compute-label" value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={t("settings.computePage.labelPlaceholder")} className={cn(fieldClass, "settings-row-field")} />
         </SettingsRow>
         <SettingsRow label={t("settings.computePage.hostname")} htmlFor="compute-host">
-          <input id="compute-host" value={form.host} onChange={(event) => setForm({ ...form, host: event.target.value })} placeholder="compute.example.org" className={cn(fieldClass, "settings-row-field font-mono")} />
+          <input id="compute-host" value={form.host} onChange={(event) => setForm({ ...form, host: event.target.value })} placeholder="compute.example.org" className={cn(fieldClass, "settings-row-wide-field font-mono")} />
         </SettingsRow>
         <SettingsRow label={t("settings.computePage.user")} htmlFor="compute-user">
           <input id="compute-user" value={form.user} onChange={(event) => setForm({ ...form, user: event.target.value })} placeholder={t("settings.computePage.userPlaceholder")} className={cn(fieldClass, "settings-row-field")} />
         </SettingsRow>
         <SettingsRow label={t("settings.computePage.port")} htmlFor="compute-port">
-          <input id="compute-port" type="number" min={1} max={65535} value={form.port} onChange={(event) => setForm({ ...form, port: Number(event.target.value) })} className={cn(fieldClass, "settings-row-field font-mono")} />
+          <input id="compute-port" type="number" min={1} max={65535} value={form.port} onChange={(event) => setForm({ ...form, port: Number(event.target.value) })} className={cn(fieldClass, "settings-row-short-field font-mono")} />
         </SettingsRow>
         <SettingsRow label={t("settings.computePage.scheduler")}>
             <SettingsSelectMenu
-              variant="settings"
+              variant="settings" desktopValueAlign="start"
               className="settings-row-field"
               ariaLabel={t("settings.computePage.scheduler")}
               value={form.scheduler}
@@ -288,7 +288,7 @@ export function ComputeSettings({ workspaceCwd }: ComputeSettingsProps) {
         </SettingsRow>
         {form.auth_method === "key" ? (
           <SettingsRow label={t("settings.computePage.identityFile")} htmlFor="compute-identity">
-            <input id="compute-identity" value={form.identity_file} onChange={(event) => setForm({ ...form, identity_file: event.target.value })} className={cn(fieldClass, "settings-row-field font-mono")} />
+            <input id="compute-identity" value={form.identity_file} onChange={(event) => setForm({ ...form, identity_file: event.target.value })} className={cn(fieldClass, "settings-row-wide-field font-mono")} />
           </SettingsRow>
         ) : (
           <SettingsRow label={t("settings.computePage.password")} htmlFor="compute-password" description={t("settings.computePage.passwordNotSaved")}>

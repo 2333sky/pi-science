@@ -482,10 +482,10 @@
   }
 
   .settings-frame {
-    --settings-navigation-surface: color-mix(in srgb, var(--sidebar) 72%, var(--surface-inset));
-    --settings-content-surface: var(--surface);
+    --settings-navigation-surface: color-mix(in srgb, var(--surface) 42%, var(--surface-inset));
+    --settings-content-surface: var(--surface-raised);
     --settings-divider: var(--border-faint);
-    --settings-control-surface: var(--surface-2);
+    --settings-control-surface: color-mix(in srgb, var(--surface-inset) 76%, var(--settings-content-surface));
     --settings-selection-surface: var(--accent-soft);
     --settings-selection-text: var(--link);
     --settings-inset: var(--space-card);
@@ -496,6 +496,12 @@
     min-width: 0;
     min-height: 0;
     background: var(--settings-content-surface);
+  }
+
+  [data-theme="dark"] .settings-frame {
+    --settings-navigation-surface: color-mix(in srgb, var(--bg) 52%, var(--surface));
+    --settings-content-surface: var(--surface);
+    --settings-control-surface: var(--surface-2);
   }
 
   .settings-navigation {
@@ -616,7 +622,9 @@
     border-top: 1px solid var(--settings-divider);
   }
 
-  .settings-row-field {
+  .settings-row-field,
+  .settings-row-wide-field,
+  .settings-row-short-field {
     width: 100%;
     max-width: 100%;
   }
@@ -672,6 +680,14 @@
 
     .settings-row-field {
       width: 17rem;
+    }
+
+    .settings-row-wide-field {
+      width: 20rem;
+    }
+
+    .settings-row-short-field {
+      width: 7rem;
     }
   }
 

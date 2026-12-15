@@ -8,6 +8,8 @@ import { SettingsFrame, SettingsLoading } from "./SettingsFrame";
 import { loadSettingsContent } from "./settings-loading";
 import { SettingsDraftProvider } from "./settings-draft";
 
+const desktopHeight = "min(88dvh, 720px)";
+
 /** The settings content (vertical nav + tabs) is the heavy part; it only
  *  loads once the dialog is first opened. */
 const SettingsContent = lazy(() => loadSettingsContent().then((m) => ({ default: m.SettingsContent })));
@@ -38,7 +40,7 @@ export function SettingsDialog() {
   };
 
   const fallback = (
-    <SettingsFrame title={t("nav.settings")} mobileMenuOpen={mobileMenuOpen} onClose={closeSettings}>
+    <SettingsFrame title={t("nav.settings")} isNarrow={isNarrow} mobileMenuOpen={mobileMenuOpen} onClose={closeSettings}>
       <SettingsLoading />
     </SettingsFrame>
   );
@@ -58,21 +60,15 @@ export function SettingsDialog() {
         isOpen={settingsOpen}
         onOpenChange={handleOpenChange}
         aria-label={t("nav.settings")}
-        width={isNarrow ? "100vw" : "min(1000px, calc(100vw - 40px))"}
-        maxHeight={isNarrow ? "100dvh" : "min(88vh, 880px)"}
+        width={isNarrow ? "100vw" : "min(940px, calc(100vw - 40px))"}
+        maxHeight={isNarrow ? "100dvh" : desktopHeight}
         position={isNarrow ? { bottom: 0, start: 0, end: 0 } : undefined}
-        style={isNarrow ? { height: "100dvh", maxWidth: "100vw" } : undefined}
+        style={isNarrow ? { height: "100dvh", maxWidth: "100vw" } : { height: desktopHeight }}
         padding={0}
         purpose="info"
         className="ui-dialog overflow-hidden"
       >
-        <div
-          className={
-            isNarrow
-              ? "flex h-[100dvh] min-h-0 w-full flex-col overflow-hidden"
-              : "flex h-[min(88vh,880px)] min-h-0 w-full flex-col overflow-hidden"
-          }
-        >
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
           {body}
         </div>
       </Dialog>
