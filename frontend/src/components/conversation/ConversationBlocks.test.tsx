@@ -314,6 +314,56 @@ describe("model-authored bibliographies", () => {
     ].join("\n"));
   });
 
+  it("supplies a numbered reference for an unnumbered bibliography paragraph", () => {
+    const paragraph = "Smith (2020). Paper title. https://doi.org/10.1000/alpha";
+    const answer = `See 10.1000/alpha.\n\n## References\n\n${paragraph}`;
+    renderAnswer(answer);
+    const href = "https://doi.org/10.1000/alpha";
+    expect(screen.getByRole("link", { name: "References [1]" })).toHaveAttribute("href", href);
+
+    const references = screen.getByRole("button", { name: "References" });
+    fireEvent.click(references);
+    const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
+    expect(panel.getByText("Smith (2020). Paper title.")).toBeVisible();
+    const row = panel.getByRole("link", { name: "10.1000/alpha" });
+    expect(row).toHaveAttribute("href", href);
+    expect(row.closest("li")).toHaveTextContent(/^\[1\]/);
+    expect(panel.getAllByText("[1]")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      `See 10.1000/alpha[1].\n\n## References\n\n${paragraph}\n[1] 10.1000/alpha — ${href}`,
+    );
+  });
+
+  it("supplies the remaining body number when one entry cites two sources", () => {
+    const entry = "Smith (2020). Paper title. 10.1000/alpha and arXiv:2401.12345v2";
+    const answer = `See 10.1000/alpha and arXiv:2401.12345v2.\n\n## References\n1. ${entry}`;
+    renderAnswer(answer);
+    const doi = "https://doi.org/10.1000/alpha";
+    const arxiv = "https://arxiv.org/abs/2401.12345v2";
+    expect(screen.getByRole("link", { name: "References [1]" })).toHaveAttribute("href", doi);
+    expect(screen.getByRole("link", { name: "References [2]" })).toHaveAttribute("href", arxiv);
+
+    const references = screen.getByRole("button", { name: "References" });
+    fireEvent.click(references);
+    const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
+    const authored = panel.getByText(/Smith \(2020\)\. Paper title\./).closest("li")!;
+    expect(authored).toHaveTextContent(/^\[1\]/);
+    expect(within(authored).getByRole("link", { name: "10.1000/alpha" })).toHaveAttribute("href", doi);
+    expect(within(authored).getByRole("link", { name: "arXiv:2401.12345v2" })).toHaveAttribute("href", arxiv);
+    const row = panel.getByRole("link", { name: "2401.12345v2" });
+    expect(row).toHaveAttribute("href", arxiv);
+    expect(row.closest("li")).toHaveTextContent(/^\[2\]/);
+    expect(panel.getAllByText("[1]")).toHaveLength(1);
+    expect(panel.getAllByText("[2]")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      `See 10.1000/alpha[1] and arXiv:2401.12345v2[2].\n\n## References\n[1] ${entry}\n[2] 2401.12345v2 — ${arxiv}`,
+    );
+  });
+
   it("keeps a bibliography-only answer collapsed and copies it verbatim", () => {
     const answer = "## References\n1. An uncited work. 10.1000/gamma";
     renderAnswer(answer);

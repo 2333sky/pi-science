@@ -83,11 +83,8 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, b
       return next;
     });
   }
-  const additionalReferences = useMemo(() => bibliographyKeys ? {
-    sources: numbering.sources.filter(source => !bibliographyKeys.has(`${source.kind}:${source.requested_ids[0]}`)),
-  } : numbering, [bibliographyKeys, numbering]);
-  const bibliographyText = useMemo(() => open === "references" && bibliography
-    ? formatBibliographyForDisplay(bibliography, numbering) : "", [open, bibliography, numbering]);
+  const bibliographyDisplay = useMemo(() => open === "references" && bibliography
+    ? formatBibliographyForDisplay(bibliography, numbering) : undefined, [open, bibliography, numbering]);
   const generated = useMemo(() => latestArtifactVersions(artifacts), [artifacts]);
   const failedArtifacts = generated.filter(item => item.state === "failed").length;
   const files = useReferencedArtifacts(probeText, cwd, artifacts.map(item => item.path));
@@ -148,10 +145,10 @@ function FooterContent({ artifacts, cwd, text, probeText, numbering, snapshot, b
       {copyText && <div className="min-h-8 content-center first:mr-auto not-first:ml-auto"><MessageActions text={copyText} timestamp={timestamp} quote={quote} /></div>}
     </div>
     {open === "references" && (bibliography || snapshot) && <div id={id} tabIndex={0} className="turn-resource-panel">
-      {bibliographyText && <BibliographyProvider numbering={numbering} snapshot={snapshot}>
-        <MarkdownViewer codeRunner={codeRunner} codeChrome={false} pinnedReferences={pinnedReferences} mode={streaming ? "streaming" : "final"}>{bibliographyText}</MarkdownViewer>
+      {bibliographyDisplay && <BibliographyProvider numbering={numbering} snapshot={snapshot}>
+        <MarkdownViewer codeRunner={codeRunner} codeChrome={false} pinnedReferences={pinnedReferences} mode={streaming ? "streaming" : "final"}>{bibliographyDisplay.text}</MarkdownViewer>
       </BibliographyProvider>}
-      {snapshot && <ReferenceList numbering={additionalReferences} snapshot={snapshot} onFailure={reportFailure} />}
+      {snapshot && <ReferenceList numbering={bibliographyDisplay?.additionalReferences ?? numbering} snapshot={snapshot} onFailure={reportFailure} />}
     </div>}
     {open === "files" && !!files.items.length && <div id={id} tabIndex={0} className="turn-resource-panel flex flex-wrap gap-2">{files.items.map(card)}</div>}
   </div>;

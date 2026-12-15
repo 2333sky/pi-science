@@ -247,9 +247,11 @@ it("aligns textual markers and explicit resolver links with body numbers", () =>
     "1. [Paper revision](https://arxiv.org/abs/2401.12345v2)",
   ].join("\n");
   const numbering = numberCitations(body);
-  expect(formatBibliographyForDisplay(bibliography, numbering)).toBe([
+  const display = formatBibliographyForDisplay(bibliography, numbering);
+  expect(display.additionalReferences.sources).toEqual([]);
+  expect(display.text).toBe([
     "## References",
-    "\\[2\\] Alpha. 10.1000/alpha",
+    "&#91;2&#93; Alpha. 10.1000/alpha",
     "[4] Uncited arXiv:2401.12345v1.",
     "",
     "1. [Paper revision](https://arxiv.org/abs/2401.12345v2)",

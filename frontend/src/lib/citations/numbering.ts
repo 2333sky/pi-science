@@ -284,24 +284,32 @@ function replaceEntryMarkers(markdown: string, entries: ReferenceEntry[], marker
   return output;
 }
 
-/** Text-style entries have their marker in the Markdown itself. Native list
- *  markers are handled by the renderer so the original list stays intact. */
-export function formatBibliographyForDisplay(markdown: string, numbering: CitationNumbering): string {
-  const entries = bibliographyEntries(markdown, numbering).filter(entry => !entry.listItem);
-  return replaceEntryMarkers(markdown, entries, number => `\\[${number}\\] `);
+function referencesWithoutEntryNumbers(numbering: CitationNumbering, entries: readonly ReferenceEntry[]): CitationSource[] {
+  const covered = new Set(entries.map(entry => entry.number));
+  return numbering.sources.filter(source => !covered.has(source.number));
 }
 
-/** Keep unmatched entries and append sources absent from the authored lists
- *  once, after the last bibliography section. */
+/** Only entries with a rendered primary number cover a body citation. A source
+ *  mentioned in an unnumbered paragraph or alongside the primary source still
+ *  needs its numbered row. */
+export function formatBibliographyForDisplay(markdown: string, numbering: CitationNumbering) {
+  const entries = bibliographyEntries(markdown, numbering);
+  return {
+    // Encode literal brackets so the Markdown math pass leaves them alone.
+    text: replaceEntryMarkers(markdown, entries.filter(entry => !entry.listItem), number => `&#91;${number}&#93; `),
+    additionalReferences: { sources: referencesWithoutEntryNumbers(numbering, entries) },
+  };
+}
+
+/** Keep unmatched entries and supply the remaining body numbers in one list
+ *  after the last bibliography section. */
 function rewriteReferenceLists(markdown: string, sections: ReferenceSection[], numbering: CitationNumbering, options: ReferenceOptions): string {
-  const covered = new Set<number>();
-  const rewritten = sections.map(section => {
+  const lists = sections.map(section => {
     const text = markdown.slice(section.start, section.end);
-    const entries = bibliographyEntries(text, numbering);
-    for (const entry of entries) covered.add(entry.number);
-    return replaceEntryMarkers(text, entries, number => `[${number}] `);
+    return { text, entries: bibliographyEntries(text, numbering) };
   });
-  const missing = numbering.sources.filter(source => !covered.has(source.number));
+  const rewritten = lists.map(({ text, entries }) => replaceEntryMarkers(text, entries, number => `[${number}] `));
+  const missing = referencesWithoutEntryNumbers(numbering, lists.flatMap(list => list.entries));
   if (missing.length) {
     const index = rewritten.length - 1;
     const appended = missing.map(source => referenceLine(source, options.details?.get(source.number))).join("\n");
