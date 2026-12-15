@@ -1,5 +1,5 @@
 import { SettingsSelectMenu } from "./SettingsSelectMenu";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiRequest } from "../../lib/client/api";
 import { Section } from "./Section";
@@ -16,6 +16,7 @@ type NetworkSettings = { revision: number; defaultsVersion?: number; rules: Rule
 
 export function NetworkTab() {
   const { t } = useTranslation();
+  const addressHelpId = useId();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<NetworkSettings | null>(null);
   const [profile, setProfile] = useState<Profile>("analysis");
@@ -48,8 +49,8 @@ export function NetworkTab() {
             {t("settings.network.addressDetails")}
           </summary>
           <ul className="mt-2 list-disc space-y-1 ps-4">
-            <li>{t("settings.network.urlRule")}</li>
-            <li>{t("settings.network.hostRule")}</li>
+            <li id={`${addressHelpId}-url`}>{t("settings.network.urlRule")}</li>
+            <li id={`${addressHelpId}-host`}>{t("settings.network.hostRule")}</li>
             <li>{t("settings.network.tunnelRule")}</li>
           </ul>
         </details>
@@ -68,12 +69,24 @@ export function NetworkTab() {
                 value={profile}
                 disabled={busy}
                 onSelect={(next) => setProfile(next as Profile)}
-                options={["analysis", "mcp"].map((value) => ({ value, label: t(value === "analysis" ? "settings.network.analysisShort" : "settings.network.mcp") }))}
+                options={[
+                  { value: "analysis", label: t("settings.network.analysis"), triggerLabel: t("settings.network.analysisShort") },
+                  { value: "mcp", label: t("settings.network.mcp") },
+                ]}
               />
             </div>
             <label className="col-span-full min-w-0 text-[13px] text-settings-secondary @min-[36rem]:col-span-1">
               {t("settings.network.domain")}
-              <input value={domain} onChange={(event) => setDomain(event.target.value)} disabled={busy} maxLength={8192} required placeholder="https://api.example.org" className="settings-field mt-1 block" />
+              <input
+                value={domain}
+                onChange={(event) => setDomain(event.target.value)}
+                aria-describedby={`${addressHelpId}-url ${addressHelpId}-host`}
+                disabled={busy}
+                maxLength={8192}
+                required
+                placeholder="https://api.example.org"
+                className="settings-field mt-1 block"
+              />
             </label>
             <div className="flex min-w-0 flex-col gap-1 text-[13px] text-settings-secondary">
               <span>{t("settings.network.decision")}</span>

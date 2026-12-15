@@ -25,6 +25,21 @@ beforeEach(async () => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it("shows the full authorization scope when choosing a profile and describes address formats", async () => {
+  render(<SettingsDraftProvider><NetworkTab /></SettingsDraftProvider>);
+  const analysis = "Analysis (Bash, Notebook, Jobs)";
+  const profile = await screen.findByRole("button", { name: `Applies to: ${analysis}` });
+  expect(profile).toHaveTextContent(/^Analysis$/);
+  expect(screen.getByRole("textbox", { name: "Destination address" }))
+    .toHaveAccessibleDescription(/A URL matches all paths.*public hostname.*private IPv4 address allows HTTP/);
+
+  fireEvent.pointerDown(profile);
+  fireEvent.click(profile);
+  const option = await screen.findByRole("menuitemradio", { name: analysis });
+  expect(option).toBeVisible();
+  expect(option).toHaveAttribute("aria-checked", "true");
+});
+
 it.each([
   ["api.example.org", "api.example.org"],
   ["192.168.1.10:8080", "192.168.1.10:8080"],

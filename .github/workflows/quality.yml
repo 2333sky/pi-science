@@ -287,6 +287,15 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm --filter frontend exec playwright test --config playwright.visual.config.ts --grep @accessibility
 
+      - name: Upload Settings review screenshots
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-review-screenshots
+          path: frontend/tests/visual/.artifacts/settings-matrix-*/**/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+
       - name: Run design system browser regressions
         if: runner.os == 'Linux'
         run: pnpm --filter frontend exec playwright test --config playwright.visual.config.ts design-system.spec.ts --project desktop-light

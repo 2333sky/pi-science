@@ -1,4 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test, workspaceRoute } from "./fixtures/app.fixture";
 import { VISUAL_CWD } from "./fixtures/data.mjs";
 
@@ -14,6 +15,16 @@ const pages = [
 ] as const;
 
 const longAddress = `https://${"research-storage-".repeat(3)}data.example.org:443`;
+
+async function captureAnalysisScope(page: Page, panel: Locator, screenshotPath: string) {
+  const scope = panel.getByRole("button", { name: /^(Applies to|适用范围):.*Bash.*Notebook.*Jobs/ });
+  await expect(scope).toHaveText(/^(Analysis|分析执行)$/);
+  await expect(panel.getByRole("textbox")).toHaveAccessibleDescription(/IPv4/);
+  await scope.click();
+  await expect(page.getByRole("menuitemradio", { name: /Bash.*Notebook.*Jobs/, checked: true })).toBeVisible();
+  await page.screenshot({ path: screenshotPath, animations: "disabled" });
+  await page.keyboard.press("Escape");
+}
 
 test.beforeEach(async ({ page }, testInfo) => {
   // This suite supplies its own screen sizes and theme combinations.
@@ -132,6 +143,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1440, height: 900
               await page.screenshot({ path: testInfo.outputPath("models-configured.png"), animations: "disabled" });
             }
             if (id === "network" && viewport.width === 1440) {
+              await captureAnalysisScope(page, panel, testInfo.outputPath("network-scope.png"));
               await panel.locator("details").last().locator("summary").click();
               const savedAddress = panel.getByText(longAddress, { exact: true }).last();
               await expect(savedAddress).toBeVisible();
@@ -152,6 +164,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1440, height: 900
               expect(port.width).toBeLessThan(field.width);
               expect(Math.abs(field.x + field.width - (port.x + port.width))).toBeLessThanOrEqual(1);
             }
+          });
+        }
+        if (viewport.width === 1440) {
+          await test.step("mobile network rules", async () => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.goto(workspaceRoute(VISUAL_CWD, "/settings?section=network"));
+            const panel = page.getByRole("tabpanel");
+            await expect(panel.getByRole("textbox")).toBeVisible();
+            await page.evaluate(() => document.fonts.ready);
+            await captureAnalysisScope(page, panel, testInfo.outputPath("mobile-network-scope.png"));
+            await panel.locator("details").last().locator("summary").click();
+            const address = panel.getByText(longAddress, { exact: true }).last();
+            await address.scrollIntoViewIfNeeded();
+            expect(await address.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+            await page.screenshot({ path: testInfo.outputPath("mobile-network-policy.png"), animations: "disabled" });
           });
         }
       });

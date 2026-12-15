@@ -10,6 +10,7 @@ import { cn } from "../../lib/ui";
 export interface SettingsSelectOption {
   value: string;
   label: string;
+  triggerLabel?: string;
   hint?: string;
 }
 
@@ -89,7 +90,7 @@ export function SettingsSelectMenu({
     })),
   }), [options]);
   const selected = index.byValue.get(value);
-  const display = selected?.label ?? placeholder ?? value;
+  const label = selected?.label ?? placeholder ?? value;
   const normalizedQuery = useDeferredValue(query.trim().toLowerCase());
   const isOpen = open && !disabled;
   const isSettings = variant === "settings";
@@ -195,12 +196,12 @@ export function SettingsSelectMenu({
         <button
           {...triggerProps}
           type="button"
-          aria-label={`${ariaLabel}: ${display}`}
+          aria-label={`${ariaLabel}: ${label}`}
           disabled={disabled}
           autoFocus={autoFocus}
           className={cn(TRIGGER_BASE, TRIGGER_CLASSES[variant], alignValueToEnd && "md:text-end", className)}
         >
-          <span className="min-w-0 flex-1 truncate">{display}</span>
+          <span className="min-w-0 flex-1 truncate">{selected?.triggerLabel ?? label}</span>
           <ChevronDown
             size={14}
             className={cn(
