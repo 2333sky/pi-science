@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery, useTreeFocus } from "@astryxdesign/core/hooks";
 import { AtSign, MoreHorizontal, Folder, FolderOpen, ChevronRight, ChevronDown, RefreshCw, FolderPlus, FilePlus, Loader2, Search, X, ListFilter, Link2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,9 @@ import { useRuntimeStore } from "../../lib/agent-runtime";
 import { Icon } from "../ui/Icon";
 import { ApiError, apiRequest } from "../../lib/client/api";
 import { writeWorkspaceReferenceDrag } from "../../lib/files";
+import { FileTreeSticky } from "./FileTreeSticky";
+import { activeFileTreeGroup, indexFileTree, isTreeDescendant, projectStickyRows, treeRowKey } from "./file-tree-layout";
+import { MAX_ANIMATED_TREE_ROWS, projectFileTreeMotion, useFileTreeMotion, type FileTreeRenderRow } from "./use-file-tree-motion";
 
 interface DirState { entries: FileListEntry[]; loading: boolean; error: string | null }
 interface TreeEntry extends FileListEntry { depth: number; displayName?: string; compactRootPath?: string }
@@ -112,6 +115,7 @@ export function FileBrowser({
   const { t } = useTranslation();
   const { confirm, toast } = useFeedback();
   const coarsePointer = useMediaQuery("(pointer: coarse)", false);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)", false);
   const lightweight = useLightweightPreview();
   const fullTreeMode = mode === "page" || mode === "pane";
   const [entries, setEntries] = useState<FileListEntry[]>([]);
@@ -135,12 +139,18 @@ export function FileBrowser({
   const [folderStates, setFolderStates] = useState<Map<string, DirState>>(new Map());
   const openFoldersRef = useRef<Set<string>>(new Set());
   const rootRef = useRef<HTMLDivElement>(null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const attachScroller = useCallback((node: HTMLElement | Window | null) => {
+    if (node === null || node instanceof HTMLElement) setScroller(node);
+  }, []);
+  const folderVersions = useRef(new Map<string, number>());
+  const pendingFolders = useRef(new Map<string, number>());
+  const folderSequence = useRef(0);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const displayedEntriesRef = useRef<TreeEntry[]>([]);
   const resizeStartRef = useRef<{ pointerId: number; y: number; height: number } | null>(null);
-  // Guards async results: any newer load/toggle invalidates older in-flight
-  // requests (workspace switch, rapid toggles, revision bumps).
+  // Root refreshes and individual folder toggles have independent lifetimes.
   const requestTokenRef = useRef(0);
   // Quiet polling participates in result freshness, but must not take ownership
   // of the foreground loading indicator. Otherwise a poll that supersedes a
@@ -230,6 +240,15 @@ export function FileBrowser({
   const gitStatusIndex = useMemo(() => buildGitStatusIndex(gitStatuses), [gitStatuses]);
   const gitStatsIndex = useMemo(() => buildGitStatsIndex(gitStats), [gitStats]);
   const normalizedSearch = searchQuery.trim();
+  const motionEnabled = visible && active && !reducedMotion && !normalizedSearch;
+  const motionIdentity = useMemo(
+    () => ({ cwd, mode, changedOnly, fileType, normalizedSearch, motionEnabled }),
+    [cwd, mode, changedOnly, fileType, normalizedSearch, motionEnabled],
+  );
+  const currentMotionIdentity = useRef(motionIdentity);
+  currentMotionIdentity.current = motionIdentity;
+  const motion = useFileTreeMotion<TreeEntry>(rootRef, motionEnabled, motionIdentity);
+  const resetMotion = motion.reset;
 
   useEffect(() => {
     setDropTarget(null);
@@ -326,7 +345,8 @@ export function FileBrowser({
 
       // Re-read every folder that is currently expanded (not just work/), so
       // files created by a finished turn show up everywhere the user is looking.
-      const dirs = [...openFoldersRef.current];
+      const dirs = [...openFoldersRef.current].filter((path) => !pendingFolders.current.has(path));
+      const versions = new Map(folderVersions.current);
       const results = await Promise.all(dirs.map(async (dir) => {
         try {
           return { dir, result: await workspaceFiles.directory(cwd, dir, signal) };
@@ -338,6 +358,7 @@ export function FileBrowser({
       setFolderStates((prev) => {
         const next = new Map(prev);
         for (const item of results) {
+          if (!openFoldersRef.current.has(item.dir) || folderVersions.current.get(item.dir) !== versions.get(item.dir)) continue;
           if ("result" in item && item.result) next.set(item.dir, { entries: item.result.entries, loading: false, error: null });
           else next.set(item.dir, { entries: prev.get(item.dir)?.entries ?? [], loading: false, error: "error" in item ? item.error : "unknown error" });
         }
@@ -352,12 +373,13 @@ export function FileBrowser({
           setOpenFolders((prev) => { const next = new Set(prev); next.add(work.path); return next; });
           openFoldersRef.current.add(work.path);
           setFolderStates((prev) => { const next = new Map(prev); next.set(work.path, { entries: [], loading: true, error: null }); return next; });
+          const version = folderVersions.current.get(work.path);
           try {
             const result = await workspaceFiles.directory(cwd, work.path, signal);
             if (token !== requestTokenRef.current || signal?.aborted) return;
             setFolderStates((prev) => {
               const next = new Map(prev);
-              if (!next.get(work.path)?.loading) return next;
+              if (!next.get(work.path)?.loading || folderVersions.current.get(work.path) !== version) return next;
               next.set(work.path, { entries: result.entries, loading: false, error: null });
               return next;
             });
@@ -365,7 +387,7 @@ export function FileBrowser({
             if (token !== requestTokenRef.current || signal?.aborted) return;
             setFolderStates((prev) => {
               const next = new Map(prev);
-              if (!next.get(work.path)?.loading) return next;
+              if (!next.get(work.path)?.loading || folderVersions.current.get(work.path) !== version) return next;
               next.set(work.path, { entries: [], loading: false, error: error instanceof Error ? error.message : String(error) });
               return next;
             });
@@ -390,6 +412,12 @@ export function FileBrowser({
       }
     }
   }, [cwd, fullTreeMode, t, toast]);
+
+  useLayoutEffect(() => () => {
+    requestTokenRef.current += 1;
+    folderVersions.current.clear();
+    pendingFolders.current.clear();
+  }, [cwd]);
 
   // Reset per-workspace state when the cwd changes.
   useEffect(() => {
@@ -526,6 +554,7 @@ export function FileBrowser({
   };
 
   const revealTreePath = useCallback(async (targetPath: string, targetIsDirectory = false) => {
+    resetMotion();
     revealRequestRef.current?.abort();
     const request = new AbortController();
     revealRequestRef.current = request;
@@ -536,6 +565,11 @@ export function FileBrowser({
     const ancestors = directoryParts.map((_, index) => directoryParts.slice(0, index + 1).join("/"));
     setSearchQuery("");
     setChangedOnly(false);
+    const version = ++folderSequence.current;
+    for (const path of ancestors) {
+      pendingFolders.current.delete(path);
+      folderVersions.current.set(path, version);
+    }
     openFoldersRef.current = new Set([...openFoldersRef.current, ...ancestors]);
     setOpenFolders(new Set(openFoldersRef.current));
     const results = await Promise.all(ancestors.map(async (path) => {
@@ -546,13 +580,14 @@ export function FileBrowser({
     setFolderStates((previous) => {
       const next = new Map(previous);
       for (const item of results) {
+        if (folderVersions.current.get(item.path) !== version) continue;
         if ("result" in item && item.result) next.set(item.path, { entries: item.result.entries, loading: false, error: null });
         else next.set(item.path, { entries: [], loading: false, error: "error" in item ? item.error : t("files.loadError") });
       }
       return next;
     });
-    setRevealPath(targetPath);
-  }, [cwd, t]);
+    if (folderSequence.current === version) setRevealPath(targetPath);
+  }, [cwd, resetMotion, t]);
 
   const revealFolder = (dirPath: string) => revealTreePath(dirPath, true);
 
@@ -562,21 +597,40 @@ export function FileBrowser({
     void revealTreePath(fileTreeReveal.path);
   }, [clearFileTreeReveal, cwd, fileTreeReveal, fullTreeMode, revealTreePath]);
 
-  const toggleFolder = useCallback(async (dirPath: string) => {
+  const toggleFolder = async (dirPath: string, interactive = true) => {
+    setRevealPath(null);
+    if (pendingRowFocusRef.current?.waitingForReveal) cancelTreeRowFocus();
+
     const isClosing = openFoldersRef.current.has(dirPath);
-    setOpenFolders((prev) => {
-      const next = new Set(prev);
-      if (isClosing) next.delete(dirPath); else next.add(dirPath);
-      openFoldersRef.current = next;
-      return next;
-    });
+    const token = ++folderSequence.current;
+    folderVersions.current.set(dirPath, token);
+    const nextOpen = new Set(openFoldersRef.current);
+    if (isClosing) nextOpen.delete(dirPath); else nextOpen.add(dirPath);
+    openFoldersRef.current = nextOpen;
+    setOpenFolders(nextOpen);
     if (isClosing) {
-      // Dropping the cached state means reopening always re-reads from the
-      // server instead of reusing a possibly stale listing.
+      pendingFolders.current.delete(dirPath);
+      const directory = displayedEntries.find((entry) => treeRowKey(entry) === dirPath);
+      const bounds = directory && layout.bounds.get(directory.path);
+      if (interactive && bounds && bounds.end - bounds.start - 1 <= MAX_ANIMATED_TREE_ROWS) {
+        motion.run(dirPath, 0, displayedEntries.slice(bounds.start + 1, bounds.end));
+      } else motion.stop(dirPath);
+      const edit = draftRef.current?.edit;
+      const editPath = edit?.mode === "rename" ? edit.path : edit?.dir;
+      const hidesEditor = editPath && (isTreeDescendant(editPath, dirPath) || (edit?.mode === "create" && editPath === dirPath));
+      if (hidesEditor) updateDraft(null);
+      if (hidesEditor || (focusedPath && isTreeDescendant(focusedPath, dirPath))) {
+        const ownsFocus = scroller?.contains(document.activeElement);
+        setFocusedPath(dirPath);
+        if (ownsFocus) requestTreeRowFocus(dirPath);
+      }
+      // Reopening re-reads the directory. The motion snapshot is presentation only.
       setFolderStates((prev) => { const next = new Map(prev); next.delete(dirPath); return next; });
       return;
     }
-    const token = ++requestTokenRef.current;
+    if (!interactive) motion.stop(dirPath);
+    else if (motion.transitions.current.has(dirPath)) motion.run(dirPath, 1);
+    pendingFolders.current.set(dirPath, token);
     setFolderStates((prev) => { const next = new Map(prev); next.set(dirPath, { entries: prev.get(dirPath)?.entries ?? [], loading: true, error: null }); return next; });
     try {
       const loaded = new Map<string, DirState>();
@@ -598,19 +652,35 @@ export function FileBrowser({
           loaded.set(currentPath, { entries: result.entries, loading: false, error: null });
         }
       }
-      if (token !== requestTokenRef.current) return;
+      if (pendingFolders.current.get(dirPath) !== token) return;
+      pendingFolders.current.delete(dirPath);
+      if (interactive && currentMotionIdentity.current === motionIdentity && motion.enabled) {
+        const visibleCount = result.entries.length;
+        if (visibleCount <= MAX_ANIMATED_TREE_ROWS) motion.run(dirPath, 1, [], true);
+        else motion.stop(dirPath);
+      }
       if (compactPaths.length) {
-        openFoldersRef.current = new Set([...openFoldersRef.current, ...compactPaths]);
-        setOpenFolders(new Set(openFoldersRef.current));
+        const compactOpen = new Set(openFoldersRef.current);
+        for (const path of compactPaths) {
+          if ((folderVersions.current.get(path) ?? 0) > token) continue;
+          folderVersions.current.set(path, token);
+          compactOpen.add(path);
+        }
+        openFoldersRef.current = compactOpen;
+        setOpenFolders(compactOpen);
       }
       setFolderStates((prev) => {
         const next = new Map(prev);
         if (!next.get(dirPath)?.loading) return next;
-        for (const [path, state] of loaded) next.set(path, state);
+        for (const [path, state] of loaded) {
+          if ((folderVersions.current.get(path) ?? 0) <= token) next.set(path, state);
+        }
         return next;
       });
     } catch (error) {
-      if (token !== requestTokenRef.current) return;
+      if (pendingFolders.current.get(dirPath) !== token) return;
+      pendingFolders.current.delete(dirPath);
+      motion.stop(dirPath);
       setFolderStates((prev) => {
         const next = new Map(prev);
         const current = next.get(dirPath);
@@ -619,7 +689,7 @@ export function FileBrowser({
         return next;
       });
     }
-  }, [cwd, fileType, fullTreeMode]);
+  };
 
   const folderEntries = useMemo(() => {
     const seen = new Set<string>();
@@ -663,7 +733,16 @@ export function FileBrowser({
       .map((entry): TreeEntry => ({ ...entry, depth: 0 }))
     : folderEntries, [changedOnly, fileType, folderEntries, gitStatusIndex, normalizedSearch, searchResults]);
   displayedEntriesRef.current = displayedEntries;
-  const rows = useMemo(() => projectEditRows(displayedEntries, draft), [displayedEntries, draft]);
+  const logicalRows = useMemo(() => projectEditRows(displayedEntries, draft), [displayedEntries, draft]);
+  const layout = useMemo(() => indexFileTree(displayedEntries), [displayedEntries]);
+  const activeGroup = normalizedSearch ? undefined : activeFileTreeGroup(layout.directories, activePreviewPath, focusedPath);
+  const rows = useMemo(() => {
+    // Progress is written directly to CSS. Reproject when a transition starts or ends.
+    void motion.revision;
+    return projectFileTreeMotion(logicalRows, motion.enabled ? motion.transitions.current : new Map(), layout.bounds);
+  }, [layout.bounds, logicalRows, motion.enabled, motion.revision, motion.transitions]);
+  const stickyLayout = useMemo(() => projectStickyRows(displayedEntries, rows, layout, draft?.edit),
+    [displayedEntries, draft?.edit, layout, rows]);
   // Virtuoso indexes its data (the projected rows, including an inline editor),
   // while focus intent is keyed by path: map a logical entry to its rendered row.
   const rowsRef = useRef(rows);
@@ -674,12 +753,15 @@ export function FileBrowser({
       setFocusedPath(null);
       return;
     }
-    if (!focusedPath || !displayedEntries.some((entry) => entry.path === focusedPath)) setFocusedPath(displayedEntries[0]!.path);
+    if (!focusedPath || !displayedEntries.some((entry) => entry.path === focusedPath)) {
+      const remapped = displayedEntries.find((entry) => entry.compactRootPath === focusedPath);
+      setFocusedPath(remapped?.path ?? displayedEntries[0]!.path);
+    }
   }, [displayedEntries, focusedPath]);
 
   useLayoutEffect(() => {
     if (!revealPath || readyCwd !== cwd || normalizedSearch) return;
-    const index = rows.findIndex((row) => row.kind === "entry" && row.row.path === revealPath);
+    const index = rows.findIndex(({ item, exiting }) => !exiting && item.kind === "entry" && item.row.path === revealPath);
     if (index < 0) return;
     setRevealPath(null);
     setLocatedPath(revealPath);
@@ -698,7 +780,7 @@ export function FileBrowser({
     const entry = entriesList[bounded];
     if (!entry) return;
     setFocusedPath(entry.path);
-    const renderedIndex = rowsRef.current.findIndex((row) => row.kind === "entry" && row.row.path === entry.path);
+    const renderedIndex = rowsRef.current.findIndex(({ item, exiting }) => !exiting && item.kind === "entry" && item.row.path === entry.path);
     requestTreeRowFocus(entry.path);
     virtuosoRef.current?.scrollToIndex({ index: renderedIndex >= 0 ? renderedIndex : bounded, align: "center" });
   }, [requestTreeRowFocus]);
@@ -914,7 +996,7 @@ export function FileBrowser({
     setSearchQuery("");
     const dir = entry ? (entry.isDir ? entry.path : parentDir(entry.path)) : "";
     // A collapsed target hides its own first child, so open it before rendering the input.
-    if (entry?.isDir && !openFoldersRef.current.has(entry.path)) void toggleFolder(entry.path);
+    if (entry?.isDir && !openFoldersRef.current.has(entry.path)) void toggleFolder(entry.path, false);
     updateDraft(createDraft(kind, dir, entry?.path ?? null));
   };
 
@@ -930,6 +1012,12 @@ export function FileBrowser({
   // rather than remapped, so the renamed folder reads as a fresh collapsed entry.
   const forgetSubtree = (root: string) => {
     const within = (path: string) => path === root || path.startsWith(`${root}/`);
+    for (const path of openFoldersRef.current) {
+      if (!within(path)) continue;
+      pendingFolders.current.delete(path);
+      folderVersions.current.set(path, ++folderSequence.current);
+      motion.stop(path);
+    }
     openFoldersRef.current = new Set([...openFoldersRef.current].filter((path) => !within(path)));
     setOpenFolders(new Set(openFoldersRef.current));
     setFolderStates((prev) => new Map([...prev].filter(([path]) => !within(path))));
@@ -997,7 +1085,7 @@ export function FileBrowser({
     }
   };
 
-  const renderTreeRow = (item: EditRow<TreeEntry>) => {
+  const renderTreeRow = (item: EditRow<TreeEntry>, exiting: boolean) => {
     if (item.kind === "editor") return draft ? (
       <InlineNameInput
         key="inline-editor"
@@ -1021,28 +1109,35 @@ export function FileBrowser({
     const fileGlyph = e.isDir ? null : iconForFile(e.name);
     return (
       <div
-        key={e.path}
-        role="treeitem"
-        aria-level={e.depth + 1}
-        data-tree-id={e.path}
-        data-tree-open={e.isDir ? String(isOpen) : undefined}
+        key={treeRowKey(e)}
+        role={exiting ? undefined : "treeitem"}
+        aria-level={exiting ? undefined : e.depth + 1}
+        data-tree-id={exiting ? undefined : e.path}
+        data-tree-open={!exiting && e.isDir ? String(isOpen) : undefined}
         onMouseEnter={() => setHoveredPath(e.path)}
         onMouseLeave={() => setHoveredPath((current) => (current === e.path ? null : current))}
-        className={cn("group/row relative", e.depth > 0 && "tree-row-enter")}
+        className="group/row relative"
       >
-        {e.depth > 0 && Array.from({ length: e.depth }, (_, level) => (
+        {!normalizedSearch && (layout.ancestors.get(e.path) ?? []).map((ancestor) => (
           <span
-            key={level}
+            key={ancestor.path}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 border-l border-border/45 transition-colors duration-fast group-hover/tree:border-border/85"
-            style={{ left: `${13 + level * 14}px` }}
+            data-active={ancestor.path === activeGroup || undefined}
+            className="file-tree-guide pointer-events-none absolute inset-y-0 border-l border-border"
+            style={{ left: 13 + ancestor.depth * 14 }}
           />
         ))}
         <div className="relative flex items-center">
           <button
-            ref={(node) => attachTreeRow(e.path, node)}
+            ref={exiting ? undefined : (node) => attachTreeRow(e.path, node)}
             onClick={() => handleClick(e)}
-            onFocus={() => setFocusedPath(e.path)}
+            onFocus={(event) => {
+              setFocusedPath(e.path);
+              if (!scroller) return;
+              const stickyHeight = Number.parseFloat(scroller.style.scrollPaddingTop) || 0;
+              const rowTop = event.currentTarget.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+              if (stickyHeight && rowTop < stickyHeight) scroller.scrollTop -= stickyHeight - rowTop;
+            }}
             onContextMenu={(event) => handleContextMenu(event, e)}
             draggable
             onDragStart={(event) => writeWorkspaceReferenceDrag(event.dataTransfer, { cwd, ...(conversationKey !== undefined ? { conversationKey } : {}), path: e.path, name: e.name, isDir: e.isDir })}
@@ -1065,7 +1160,7 @@ export function FileBrowser({
             style={{ paddingLeft: `${8 + e.depth * 14}px` }}
             aria-current={isActiveFile ? "true" : undefined}
             aria-expanded={e.isDir ? isOpen : undefined}
-            tabIndex={(focusedPath ?? displayedEntries[0]?.path) === e.path ? 0 : -1}
+            tabIndex={!exiting && (focusedPath ?? displayedEntries[0]?.path) === e.path ? 0 : -1}
           >
             {e.isDir
               ? <Icon icon={ChevronRight} size="xs" className={cn("shrink-0 text-muted transition-transform duration-fast ease-standard", isOpen && "rotate-90 text-text")} />
@@ -1138,6 +1233,19 @@ export function FileBrowser({
       </div>
     );
   };
+
+  const renderProjectedRow = ({ item, progress, exiting = false }: FileTreeRenderRow<TreeEntry>, index: number) => (
+    <div
+      key={item.kind === "entry" ? treeRowKey(item.row) : "inline-editor"}
+      data-file-tree-row={index}
+      inert={exiting}
+      aria-hidden={exiting || undefined}
+      className={progress ? "file-tree-motion-row" : undefined}
+      style={progress ? { "--file-tree-row-progress": progress } as CSSProperties : undefined}
+    >
+      <div className={progress ? "min-h-0 overflow-hidden" : undefined}>{renderTreeRow(item, exiting)}</div>
+    </div>
+  );
 
   return (
     <div
@@ -1276,7 +1384,7 @@ export function FileBrowser({
               }
               setDropTarget(null);
             }}
-            className={cn("group/tree mt-1 flex min-h-0 flex-1 flex-col gap-0.5 rounded-input", !fullTreeMode && "overflow-y-auto pr-0.5", dropTarget?.path === "" && dropTarget.valid && "bg-accent-soft/45 ring-2 ring-inset ring-accent/60")}
+            className={cn("group/tree mt-1 flex min-h-0 flex-1 flex-col gap-0.5 rounded-input", dropTarget?.path === "" && dropTarget.valid && "bg-accent-soft/45 ring-2 ring-inset ring-accent/60")}
           >
             {!draft && displayedEntries.length === 0 ? (
               normalizedSearch ? (
@@ -1302,16 +1410,49 @@ export function FileBrowser({
                   {loading ? t("common.loading") : t("files.emptyState")}
                 </p>
               )
-            ) : fullTreeMode ? (
-              <div className="min-h-0 flex-1">
-                <Virtuoso
-                  ref={virtuosoRef}
-                  data={rows}
-                  computeItemKey={(_index, item) => item.kind === "editor" ? "inline-editor" : item.row.path}
-                  itemContent={(_index, item) => renderTreeRow(item)}
-                />
+            ) : (
+              <div
+                className="file-tree-scroll relative min-h-0 flex-1"
+                onPointerMove={(event) => {
+                  event.currentTarget.toggleAttribute("data-mouse-hover", event.pointerType === "mouse");
+                }}
+                onPointerEnter={(event) => {
+                  event.currentTarget.toggleAttribute("data-mouse-hover", event.pointerType === "mouse");
+                }}
+                onPointerDown={(event) => {
+                  if (event.pointerType !== "mouse") event.currentTarget.removeAttribute("data-mouse-hover");
+                }}
+                onPointerLeave={(event) => event.currentTarget.removeAttribute("data-mouse-hover")}
+                onPointerCancel={(event) => event.currentTarget.removeAttribute("data-mouse-hover")}
+              >
+                {fullTreeMode ? (
+                  <Virtuoso
+                    ref={virtuosoRef}
+                    scrollerRef={attachScroller}
+                    data={rows}
+                    defaultItemHeight={coarsePointer ? 44 : 32}
+                    increaseViewportBy={132}
+                    computeItemKey={(_index, { item }) => item.kind === "editor" ? "inline-editor" : treeRowKey(item.row)}
+                    itemContent={(index, item) => renderProjectedRow(item, index)}
+                  />
+                ) : (
+                  <div ref={attachScroller} className="h-full overflow-y-auto pr-0.5">
+                    <div>{rows.map(renderProjectedRow)}</div>
+                  </div>
+                )}
+                {!normalizedSearch && (
+                  <FileTreeSticky
+                    scroller={scroller}
+                    rows={stickyLayout.entries}
+                    ancestors={stickyLayout.ancestors}
+                    starts={stickyLayout.starts}
+                    ends={stickyLayout.ends}
+                    coarsePointer={coarsePointer}
+                    onToggle={(entry) => void toggleFolder(treeRowKey(entry))}
+                  />
+                )}
               </div>
-            ) : rows.map(renderTreeRow)}
+            )}
             <div className={cn(
               "mt-auto flex min-h-10 shrink-0 items-center justify-center rounded-input px-2.5 py-2 text-center text-ui-meta transition-[background-color,color] duration-fast ease-standard",
               dropTarget?.path === "" && dropTarget.valid

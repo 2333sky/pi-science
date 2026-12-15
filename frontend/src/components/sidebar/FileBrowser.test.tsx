@@ -332,6 +332,40 @@ describe("FileBrowser", () => {
     }
   });
 
+  it.each(["pane", "sidebar"] as const)("ignores stale listings during concurrent folder toggles in %s mode", async (mode) => {
+    const entry = (path: string, isDir = false): FileListEntry => ({
+      path, name: path.split("/").at(-1)!, isDir, size: 1, modified: 1,
+    });
+    type Listing = { entries: FileListEntry[]; breadcrumbs: [] };
+    let resolveOld!: (value: Listing) => void;
+    let resolveNew!: (value: Listing) => void;
+    let resolveOther!: (value: Listing) => void;
+    const oldListing = new Promise<Listing>((resolve) => { resolveOld = resolve; });
+    const newListing = new Promise<Listing>((resolve) => { resolveNew = resolve; });
+    const otherListing = new Promise<Listing>((resolve) => { resolveOther = resolve; });
+    const rootEntries = [entry("a", true), entry("b", true)];
+    files.sidebar.mockResolvedValue(rootEntries);
+    let visits = 0;
+    files.directory.mockImplementation(async (_cwd: string, path: string) => {
+      if (!path) return { entries: rootEntries, breadcrumbs: [] };
+      if (path === "b") return otherListing;
+      return visits++ ? newListing : oldListing;
+    });
+    render(<FileBrowser cwd="proj" embedded mode={mode} />);
+    const a = await screen.findByRole("button", { name: "a" });
+    const b = screen.getByRole("button", { name: "b" });
+    fireEvent.click(a);
+    fireEvent.click(b);
+    fireEvent.click(a);
+    fireEvent.click(a);
+    await act(async () => resolveNew({ entries: [entry("a/fresh.txt")], breadcrumbs: [] }));
+    await act(async () => resolveOther({ entries: [entry("b/other.txt")], breadcrumbs: [] }));
+    await act(async () => resolveOld({ entries: [entry("a/stale.txt")], breadcrumbs: [] }));
+    expect(screen.getByRole("button", { name: "fresh.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "other.txt" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "stale.txt" })).not.toBeInTheDocument();
+  });
+
   it("keeps newer tree navigation focused when an earlier End target mounts", async () => {
     virtualTree.windowSize = 2;
     virtualTree.deferScroll = true;
