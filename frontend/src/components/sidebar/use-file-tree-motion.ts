@@ -6,9 +6,16 @@ const DURATION = 240;
 // Every animated item needs a fresh Virtuoso measurement during the transition.
 export const MAX_ANIMATED_TREE_ROWS = 40;
 
+interface RowHeight {
+  start: number;
+  end: number;
+}
+
+const FULL_ROW: RowHeight = { start: 0, end: 1 };
+
 interface SnapshotRow<T> {
   row: T;
-  scale: number;
+  height: RowHeight;
 }
 
 interface Transition<T> {
@@ -17,28 +24,37 @@ interface Transition<T> {
   target: 0 | 1;
   waitingForListing: boolean;
   snapshot: readonly SnapshotRow<T>[];
-  scales: readonly number[];
+  heights: readonly RowHeight[];
+  liveHeights?: Map<string, RowHeight>;
 }
 
 export interface FileTreeRenderRow<T> {
   item: EditRow<T>;
   progress?: string;
-  motion?: { transition: Transition<T>; scale: number };
+  motion?: { transition: Transition<T>; height: RowHeight };
   exiting?: boolean;
 }
 
-function motionProperty(id: number, scaleIndex: number) {
-  return `--tree-motion-${id}-${scaleIndex}`;
+function motionProperty(id: number, index: number) {
+  return `--tree-motion-${id}-${index}`;
+}
+
+function heightAt(progress: number, { start, end }: RowHeight) {
+  return start + (end - start) * progress;
 }
 
 function writeProgress<T>(element: HTMLElement | null, transition: Transition<T>) {
-  transition.scales.forEach((scale, index) => {
-    element?.style.setProperty(motionProperty(transition.id, index), `${transition.progress * scale}fr`);
+  transition.heights.forEach((height, index) => {
+    element?.style.setProperty(motionProperty(transition.id, index), `${heightAt(transition.progress, height)}fr`);
   });
 }
 
 function removeProgress<T>(element: HTMLElement | null, transition: Transition<T>) {
-  transition.scales.forEach((_scale, index) => element?.style.removeProperty(motionProperty(transition.id, index)));
+  transition.heights.forEach((_height, index) => element?.style.removeProperty(motionProperty(transition.id, index)));
+}
+
+function sameHeight(a: RowHeight, b: RowHeight) {
+  return a.start === b.start && a.end === b.end;
 }
 
 export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDivElement | null>, enabled: boolean, identity: object) {
@@ -113,19 +129,34 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     if (!target && !snapshot.length && !existing) return;
     // A reversed snapshot can reach full height while the request is still pending.
     // Keep it inert at that height and hand it over to the fresh listing in the same render.
-    if (listingReady && existing?.progress === 1) {
+    const needsHeightHandoff = listingReady && existing?.snapshot.some(({ height }) => !sameHeight(height, FULL_ROW));
+    if (listingReady && existing?.progress === 1 && !needsHeightHandoff) {
       stop(path);
       return;
     }
     if (existing) removeProgress(root.current, existing);
-    const transition = existing ?? {
-      id: nextId.current++, progress: 1 - target, target, snapshot, scales: [1], waitingForListing: false,
+    const transition: Transition<T> = existing ?? {
+      id: nextId.current++, progress: 1 - target, target, snapshot, heights: [FULL_ROW], waitingForListing: false,
     };
     if (takeOver) transition.progress = 1;
-    if (listingReady || (!target && snapshot.length)) {
+    if (needsHeightHandoff) {
+      // A reopened parent can bring back a partly expanded child. Grow matching
+      // rows from their current fractions and finish closing removed rows.
+      const progress = transition.progress;
+      const liveHeights = new Map<string, RowHeight>();
+      transition.snapshot = transition.snapshot.map(({ row, height }) => {
+        const start = heightAt(progress, height);
+        liveHeights.set(treeRowKey(row), { start, end: 1 });
+        return { row, height: { start, end: 0 } };
+      });
+      transition.liveHeights = liveHeights;
+      transition.progress = 0;
+    } else if (listingReady || (!target && snapshot.length)) {
       transition.snapshot = snapshot;
-      transition.scales = [...new Set([1, ...snapshot.map(({ scale }) => scale)])];
+      transition.liveHeights = undefined;
     }
+    const heights = [FULL_ROW, ...transition.snapshot.map(({ height }) => height), ...(transition.liveHeights?.values() ?? [])];
+    transition.heights = heights.filter((height, index) => heights.findIndex((other) => sameHeight(height, other)) === index);
     transition.target = target;
     transition.waitingForListing = target === 1 && !listingReady && transition.snapshot.length > 0;
     transitions.current.set(path, transition);
@@ -139,15 +170,16 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
 
   const collapse = (path: string, rows: readonly FileTreeRenderRow<T>[]) => {
     const existing = transitions.current.get(path);
-    const takeOver = [...transitions.current.keys()].some((child) => isTreeDescendant(child, path));
+    const takeOver = Boolean(existing?.liveHeights) || [...transitions.current.keys()].some((child) => isTreeDescendant(child, path));
     const snapshot = [];
     for (const { item, motion } of rows) {
       if (item.kind !== "entry" || !isTreeDescendant(treeRowKey(item.row), path)) continue;
       // Keep each row at its current fraction of its natural height when the
       // parent takes over. All rows then shrink together from that height.
-      let scale = motion?.scale ?? 1;
-      if (motion && (takeOver || motion.transition !== existing)) scale *= motion.transition.progress;
-      snapshot.push({ row: item.row, scale });
+      const height = motion && (takeOver || motion.transition !== existing)
+        ? { start: 0, end: heightAt(motion.transition.progress, motion.height) }
+        : motion?.height ?? FULL_ROW;
+      snapshot.push({ row: item.row, height });
       if (snapshot.length > MAX_ANIMATED_TREE_ROWS) break;
     }
     run(path, 0, snapshot, false, takeOver);
@@ -156,8 +188,16 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
   return { enabled, revision, transitions, run, collapse, stop, reset };
 }
 
-function progressStyle<T>(transition: Transition<T>, scale: number) {
-  return `var(${motionProperty(transition.id, transition.scales.indexOf(scale))}, ${transition.target * scale}fr)`;
+function projectAnimatedRow<T>(
+  item: EditRow<T>, transition: Transition<T>, height: RowHeight, exiting = false,
+): FileTreeRenderRow<T> {
+  const index = transition.heights.findIndex((candidate) => sameHeight(candidate, height));
+  return {
+    item,
+    progress: `var(${motionProperty(transition.id, index)}, ${heightAt(transition.target, height)}fr)`,
+    motion: { transition, height },
+    exiting,
+  };
 }
 
 export function projectFileTreeMotion<T extends FileTreePath>(
@@ -186,15 +226,15 @@ export function projectFileTreeMotion<T extends FileTreePath>(
       break;
     }
     result.push(ancestor
-      ? { item, progress: progressStyle(ancestor, 1), motion: { transition: ancestor, scale: 1 } }
+      ? projectAnimatedRow(item, ancestor, ancestor.liveHeights?.get(key) ?? FULL_ROW)
       : { item });
     const own = animated.get(key);
     if (!own) continue;
     // During a fast reopen the old listing can grow back while the fresh
     // listing is pending. Live rows take over the same keys on arrival.
-    for (const { row, scale } of own.snapshot) {
+    for (const { row, height } of own.snapshot) {
       if (!liveKeys.has(treeRowKey(row))) {
-        result.push({ item: { kind: "entry", row }, progress: progressStyle(own, scale), motion: { transition: own, scale }, exiting: true });
+        result.push(projectAnimatedRow({ kind: "entry", row }, own, height, true));
       }
     }
   }

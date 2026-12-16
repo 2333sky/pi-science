@@ -265,6 +265,24 @@ for (const childMotion of ["opening", "closing"] as const) {
       expect(top).toBeLessThanOrEqual(previous + 0.5);
       expect(top).toBeGreaterThanOrEqual(closedHeight);
       previous = top;
+      if (childMotion !== "opening" || frame !== 3) continue;
+
+      // Reverse the parent while it is shrinking rows inherited from the child.
+      await a.dispatchEvent("click");
+      await expect(row(tree, "a/b/sample-0000.txt")).toBeVisible();
+      await expect(snapshots).toHaveCount(0);
+      expect(await below()).toBeCloseTo(previous, 0);
+      for (let reopenFrame = 0; reopenFrame < 16; reopenFrame += 1) {
+        await page.clock.runFor(16);
+        const reopenedTop = await below();
+        expect(reopenedTop).toBeGreaterThanOrEqual(previous - 0.5);
+        previous = reopenedTop;
+      }
+      expect(previous).toBe(parentHeight + 8 * 32);
+      await a.dispatchEvent("click");
+      await expect(snapshots).toHaveCount(10);
+      await page.clock.runFor(256);
+      break;
     }
     await expect(snapshots).toHaveCount(0);
     await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
