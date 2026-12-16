@@ -654,7 +654,7 @@ export function FileBrowser({
       pendingFolders.current.delete(dirPath);
       if (interactive && currentMotionIdentity.current === motionIdentity && motion.enabled) {
         const visibleCount = result.entries.length;
-        if (visibleCount <= MAX_ANIMATED_TREE_ROWS) motion.run(dirPath, 1, [], true);
+        if (visibleCount <= MAX_ANIMATED_TREE_ROWS) motion.run(dirPath, 1, { listingRows: rowsRef.current });
         else motion.stop(dirPath);
       }
       if (compactPaths.length) {

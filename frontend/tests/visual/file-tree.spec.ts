@@ -268,8 +268,8 @@ test("expands a child continuously while its parent is still opening", async ({ 
   expect(await below()).toBe(initial + 10 * 32);
 });
 
-for (const childMotion of ["opening", "closing"] as const) {
-  test(`collapsing a parent preserves the height of a child that is ${childMotion}`, async ({ page }, info) => {
+for (const [childMotion, reopenChild] of [["opening", false], ["closing", false], ["closing", true]] as const) {
+  test(`collapsing a parent preserves the height of a child that is ${childMotion}${reopenChild ? " and then reopens" : ""}`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-light", "exercise nested height transitions in Chromium");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await mockTree(page, {
@@ -326,29 +326,46 @@ for (const childMotion of ["opening", "closing"] as const) {
     await expect(snapshots).toHaveCount(expectedExitCount);
     expect(await topOf(b)).toBeCloseTo(childTop, 0);
     expect(await below()).toBeCloseTo(previous, 0);
-    for (let frame = 0; frame < 16; frame += 1) {
-      if (childMotion === "closing" && frame < 15) {
+    const reopenFrame = 4;
+    for (let frame = 0; frame < (reopenChild ? 16 + reopenFrame : 16); frame += 1) {
+      const childHasReopened = reopenChild && frame >= reopenFrame;
+      if (childMotion === "closing" && !childHasReopened && frame < 15) {
         await expect(exitingFiles).toHaveCount(8);
         const fileTops = await exitingFiles.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
         const headerBottom = await b.evaluate((node) => node.closest("[data-file-tree-row]")!.getBoundingClientRect().bottom);
         expect(Math.min(...fileTops)).toBeGreaterThanOrEqual(headerBottom - 0.5);
         expect(await topOf(b)).toBeCloseTo(childTop, 0);
       }
+      if (reopenChild && frame === reopenFrame) {
+        previous = await below();
+        const firstExit = exitingFiles.first();
+        const exitHeight = await firstExit.evaluate((node) => node.getBoundingClientRect().height);
+        expect(exitHeight).toBeGreaterThan(2);
+        await b.dispatchEvent("click");
+        const firstFile = row(tree, "a/b/sample-0000.txt");
+        await expect(firstFile).toBeVisible();
+        await expect(exitingFiles).toHaveCount(0);
+        await expect(tree.getByRole("treeitem")).toHaveCount(12);
+        expect(await below()).toBeCloseTo(previous, 0);
+        const liveHeight = await firstFile.evaluate((node) => node.closest("[data-file-tree-row]")!.getBoundingClientRect().height);
+        expect(liveHeight).toBeCloseTo(exitHeight, 0);
+      }
       await page.clock.runFor(16);
-      if (childMotion === "opening") {
+      if (childMotion === "opening" || childHasReopened) {
         const top = await below();
         expect(top).toBeGreaterThanOrEqual(previous - 0.5);
         previous = top;
       }
     }
 
+    const childOpen = childMotion === "opening" || reopenChild;
     await expect(snapshots).toHaveCount(0);
     await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
-    expect(await below()).toBe(parentHeight + (childMotion === "opening" ? 8 * 32 : 0));
-    if (childMotion === "closing") await expect(b).toHaveAttribute("aria-expanded", "false");
+    expect(await below()).toBe(parentHeight + (childOpen ? 8 * 32 : 0));
+    await expect(b).toHaveAttribute("aria-expanded", String(childOpen));
 
     await a.dispatchEvent("click");
-    await expect(snapshots).toHaveCount(childMotion === "opening" ? 10 : 2);
+    await expect(snapshots).toHaveCount(childOpen ? 10 : 2);
     await page.clock.runFor(256);
     await expect(snapshots).toHaveCount(0);
     expect(await below()).toBe(closedHeight);
