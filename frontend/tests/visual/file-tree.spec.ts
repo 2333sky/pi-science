@@ -259,33 +259,50 @@ for (const childMotion of ["opening", "closing"] as const) {
     await expect(snapshots).toHaveCount(10);
     await expect(tree.getByRole("treeitem")).toHaveCount(2);
     expect(await below()).toBeCloseTo(previous, 0);
-    for (let frame = 0; frame < 16; frame += 1) {
+    for (let frame = 0; frame < 4; frame += 1) {
       await page.clock.runFor(16);
       const top = await below();
       expect(top).toBeLessThanOrEqual(previous + 0.5);
-      expect(top).toBeGreaterThanOrEqual(closedHeight);
+      expect(top).toBeGreaterThan(closedHeight);
       previous = top;
-      if (childMotion !== "opening" || frame !== 3) continue;
-
-      // Reverse the parent while it is shrinking rows inherited from the child.
-      await a.dispatchEvent("click");
-      await expect(row(tree, "a/b/sample-0000.txt")).toBeVisible();
-      await expect(snapshots).toHaveCount(0);
-      expect(await below()).toBeCloseTo(previous, 0);
-      for (let reopenFrame = 0; reopenFrame < 16; reopenFrame += 1) {
-        await page.clock.runFor(16);
-        const reopenedTop = await below();
-        expect(reopenedTop).toBeGreaterThanOrEqual(previous - 0.5);
-        previous = reopenedTop;
-      }
-      expect(previous).toBe(parentHeight + 8 * 32);
-      await a.dispatchEvent("click");
-      await expect(snapshots).toHaveCount(10);
-      await page.clock.runFor(256);
-      break;
     }
+
+    // Pause the clock across the handoff so any jump can't hide in the animation.
+    const topOf = (element: Locator) => element.evaluate((node) => node.getBoundingClientRect().top);
+    const childHeader = snapshots.filter({ has: page.locator('[title="a/b"]') });
+    const childTop = await topOf(childHeader);
+    const exitingFiles = snapshots.filter({ has: page.locator('[title^="a/b/sample-"]') });
+    const expectedExitCount = childMotion === "closing" ? 8 : 0;
+    await a.dispatchEvent("click");
+    await expect(b).toBeVisible();
+    await expect(snapshots).toHaveCount(expectedExitCount);
+    expect(await topOf(b)).toBeCloseTo(childTop, 0);
+    expect(await below()).toBeCloseTo(previous, 0);
+    for (let frame = 0; frame < 16; frame += 1) {
+      if (childMotion === "closing" && frame < 15) {
+        await expect(exitingFiles).toHaveCount(8);
+        const fileTops = await exitingFiles.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+        const headerBottom = await b.evaluate((node) => node.closest("[data-file-tree-row]")!.getBoundingClientRect().bottom);
+        expect(Math.min(...fileTops)).toBeGreaterThanOrEqual(headerBottom - 0.5);
+        expect(await topOf(b)).toBeCloseTo(childTop, 0);
+      }
+      await page.clock.runFor(16);
+      if (childMotion === "opening") {
+        const top = await below();
+        expect(top).toBeGreaterThanOrEqual(previous - 0.5);
+        previous = top;
+      }
+    }
+
     await expect(snapshots).toHaveCount(0);
     await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+    expect(await below()).toBe(parentHeight + (childMotion === "opening" ? 8 * 32 : 0));
+    if (childMotion === "closing") await expect(b).toHaveAttribute("aria-expanded", "false");
+
+    await a.dispatchEvent("click");
+    await expect(snapshots).toHaveCount(childMotion === "opening" ? 10 : 2);
+    await page.clock.runFor(256);
+    await expect(snapshots).toHaveCount(0);
     expect(await below()).toBe(closedHeight);
   });
 }

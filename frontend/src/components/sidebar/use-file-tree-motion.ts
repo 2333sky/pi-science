@@ -212,6 +212,27 @@ export function projectFileTreeMotion<T extends FileTreePath>(
     const branch = bounds.get(item.row.path);
     if (branch && branch.end - branch.start - 1 > MAX_ANIMATED_TREE_ROWS) animated.delete(treeRowKey(item.row));
   }
+  const exitsAfter = new Map<string, FileTreeRenderRow<T>[]>();
+  const projectedExitKeys = new Set<string>();
+  for (const [folderKey, transition] of animated) {
+    if (!liveKeys.has(folderKey)) continue;
+    let anchor = folderKey;
+    for (const { row, height } of transition.snapshot) {
+      const key = treeRowKey(row);
+      if (liveKeys.has(key)) {
+        anchor = key;
+        continue;
+      }
+      if (projectedExitKeys.has(key)) continue;
+      projectedExitKeys.add(key);
+      // Keep exits after their nearest surviving predecessor. When the
+      // listing arrives, children of a collapsed folder stay below its row.
+      const exit = projectAnimatedRow({ kind: "entry", row }, transition, height, true);
+      const anchored = exitsAfter.get(anchor);
+      if (anchored) anchored.push(exit);
+      else exitsAfter.set(anchor, [exit]);
+    }
+  }
   const result: FileTreeRenderRow<T>[] = [];
   for (const item of rows) {
     if (item.kind === "editor") {
@@ -228,15 +249,8 @@ export function projectFileTreeMotion<T extends FileTreePath>(
     result.push(ancestor
       ? projectAnimatedRow(item, ancestor, ancestor.liveHeights?.get(key) ?? FULL_ROW)
       : { item });
-    const own = animated.get(key);
-    if (!own) continue;
-    // During a fast reopen the old listing can grow back while the fresh
-    // listing is pending. Live rows take over the same keys on arrival.
-    for (const { row, height } of own.snapshot) {
-      if (!liveKeys.has(treeRowKey(row))) {
-        result.push(projectAnimatedRow({ kind: "entry", row }, own, height, true));
-      }
-    }
+    const exits = exitsAfter.get(key);
+    if (exits) result.push(...exits);
   }
   return result;
 }
