@@ -1,6 +1,6 @@
 import { useEffect, useId, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Activity, FileText, Inbox, Plus, Search, Settings } from "lucide-react";
+import { Activity, FileText, Inbox, PanelsTopLeft, Plus, Search, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useUiStore } from "../../lib/ui";
 import { preloadSettingsContent } from "../settings/settings-loading";
@@ -69,6 +69,8 @@ export function SidebarMainArea({ cwd, supportsFileTree = true, renderSessions }
       >
         <FileText size={15} /><span className="min-w-0 flex-1 truncate">{t("nav.files")}</span>
       </button>
+
+      {routeLink(`${root}/workbench`, location.pathname === `${root}/workbench` || location.pathname.startsWith(`${root}/workbench/`), PanelsTopLeft, t("nav.workbenches"))}
       {routeLink(`${root}/memory`, location.pathname === `${root}/memory`, Inbox, t("nav.knowledge"), pendingMemoryCount)}
       {routeLink(`${root}/runs`, location.pathname === `${root}/runs`, Activity, t("sidebar.runs"), 0, currentSessionId ? { currentSessionId } : undefined)}
     </nav>
