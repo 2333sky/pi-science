@@ -50,7 +50,7 @@ test("workspace landing shows the hero composer", async ({ page }) => {
   }
   // No auto-navigation: the URL still points at the workspace root and the
   // session list for this cwd is empty.
-  await expect(page).toHaveURL(new RegExp(`/workspace/${encodeURIComponent(VISUAL_LANDING_CWD).replace(/\//g, "\\/")}$`));
+  await expect(page).toHaveURL((url) => url.pathname === workspaceRoute(VISUAL_LANDING_CWD) && !url.search && !url.hash);
   await screenshot(page, "workspace-landing.png");
 });
 
