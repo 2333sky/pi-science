@@ -25,5 +25,7 @@ Goal: align Pi-Science workbench UI/UX with shared Astryx/app patterns, add sing
 ## Verification / delivery
 
 - [x] Re-run mode + UX audit before/after; record numbers and screenshots.
-- [ ] Run targeted tests, Playwright visual/interaction, axe/keyboard, i18n coverage, typecheck, lint, format, build, bundle budget, existing scientific linkage checks. (in progress)
-- [ ] Commit relevant work and push to current PR #347; report evidence and decisions. (pending)
+- [x] Run targeted tests (27 files / 179 tests), Playwright science.spec (P95 18ms), axe/keyboard audit, i18n coverage, root typecheck, root lint, check-format, build, bundle budget (initial 1,182,480 B / gzip 383,866 B), linkage-check 14/14, compact-numbering pass, modes-check 9/9, numbering-report pass.
+- [x] Commit 095a33abd and push to PR #347 (fork/codex/scientific-viewers).
+
+- [x] Final verification: root typecheck ok; root lint ok (includes format/boundaries); 27 vitest files 179 tests ok; build ok; bundle budget ok; science.spec 1 passed P95 18ms; linkage-check 14/14; compact-numbering ok (footer 29px / 34px at 380); modes-check 9/9; audit final no errors, unnamed controls 0, toolbar 28px no overflow, settings/details Esc close true, keyboard open + focus return true. PR #347 MERGEABLE, no GitHub checks reported on branch.
