@@ -366,6 +366,20 @@ for (const [childMotion, reopenChild, renameDuringHandoff] of [["opening", false
       await expect(file).toBeVisible();
       return;
     }
+    if (childMotion === "closing" && !reopenChild) {
+      // An unrelated toggle recomputes the rows while the old children of b
+      // are still exiting. The clock stays paused across both projections.
+      const exitPositions = () => exitingFiles.evaluateAll((nodes) =>
+        nodes.map((node) => ({ text: node.textContent, top: node.getBoundingClientRect().top })));
+      const beforeToggle = await exitPositions();
+      const z = row(tree, "z");
+      await z.dispatchEvent("click");
+      await expect(z).toHaveAttribute("aria-expanded", "true");
+      await expect(z.locator(".animate-spin")).toHaveCount(0);
+      expect(await topOf(b)).toBeCloseTo(childTop, 0);
+      expect(await below()).toBeCloseTo(previous, 0);
+      expect(await exitPositions()).toEqual(beforeToggle);
+    }
     const reopenFrame = 4;
     for (let frame = 0; frame < (reopenChild ? 16 + reopenFrame : 16); frame += 1) {
       const childHasReopened = reopenChild && frame >= reopenFrame;

@@ -13,10 +13,9 @@ interface RowHeight {
 
 const FULL_ROW: RowHeight = { start: 0, end: 1 };
 
-interface SnapshotRow<T> {
-  row: T;
-  height: RowHeight;
-}
+type SnapshotRow<T> =
+  | { key: string; row: T; height: RowHeight }
+  | { key: string };
 
 interface Transition<T> {
   id: number;
@@ -205,10 +204,11 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
       // rows from their current fractions and finish closing removed rows.
       const progress = transition.progress;
       const liveHeights = new Map<string, RowHeight>();
-      transition.snapshot = transition.snapshot.map(({ row, height }) => {
-        const start = heightAt(progress, height);
-        liveHeights.set(treeRowKey(row), { start, end: 1 });
-        return { row, height: { start, end: 0 } };
+      transition.snapshot = transition.snapshot.map((entry) => {
+        if (!("row" in entry)) return entry;
+        const start = heightAt(progress, entry.height);
+        liveHeights.set(entry.key, { start, end: 1 });
+        return { ...entry, height: { start, end: 0 } };
       });
       if (inherited?.size) {
         const replacedExitFactors = new Map(transition.replacedExitFactors);
@@ -227,7 +227,7 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
       transition.snapshot = snapshot;
       transition.liveHeights = undefined;
     }
-    const heights = [FULL_ROW, ...transition.snapshot.map(({ height }) => height), ...(transition.liveHeights?.values() ?? [])];
+    const heights = [FULL_ROW, ...transition.snapshot.flatMap((entry) => "row" in entry ? [entry.height] : []), ...(transition.liveHeights?.values() ?? [])];
     transition.heights = heights.filter((height, index) => heights.findIndex((other) => sameHeight(height, other)) === index);
     transition.target = target;
     transition.waitingForListing = target === 1 && !listingReady && transition.snapshot.length > 0;
@@ -256,12 +256,13 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
         }
       }
     }
-    // Once a live row or its rename editor owns a key, retire the snapshot.
-    // Unmatched entries retain their height and finish exiting independently.
+    // A live row or rename editor takes over rendering. Keep its key in the
+    // original order so later projections can still anchor neighboring exits.
     for (const transition of transitions.current.values()) {
-      if (transition.snapshot.length) {
-        transition.snapshot = transition.snapshot.filter(({ row }) => !liveKeys.has(treeRowKey(row)));
-      }
+      if (!transition.snapshot.some((entry) => "row" in entry && liveKeys.has(entry.key))) continue;
+      const snapshot = transition.snapshot.map((entry) =>
+        "row" in entry && liveKeys.has(entry.key) ? { key: entry.key } : entry);
+      transition.snapshot = snapshot.some((entry) => "row" in entry) ? snapshot : [];
     }
     for (const property of composedRows.current.keys()) {
       if (!next.has(property)) root.current?.style.removeProperty(property);
@@ -275,7 +276,7 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
   const collapse = (path: string, rows: readonly FileTreeRenderRow<T>[]) => {
     const existing = transitions.current.get(path);
     const takeOver = Boolean(existing?.liveHeights) || [...transitions.current.keys()].some((child) => isTreeDescendant(child, path));
-    const snapshot = [];
+    const snapshot: SnapshotRow<T>[] = [];
     for (const { item, motion, exiting } of rows) {
       if (item.kind !== "entry" || !isTreeDescendant(treeRowKey(item.row), path)) continue;
       const localMotion = motion?.filter((step) => step.path === path || isTreeDescendant(step.path, path)) ?? [];
@@ -285,7 +286,7 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
       const height = takeOver
         ? { start: 0, end: effectiveHeight(localMotion) }
         : localMotion[0]?.height ?? FULL_ROW;
-      snapshot.push({ row: item.row, height });
+      snapshot.push({ key: treeRowKey(item.row), row: item.row, height });
       if (snapshot.length > MAX_ANIMATED_TREE_ROWS) break;
     }
     run(path, 0, { snapshot, takeOver });
@@ -336,18 +337,18 @@ export function projectFileTreeMotion<T extends FileTreePath>(
   for (const [folderKey, transition] of animated) {
     if (!liveKeys.has(folderKey)) continue;
     let anchor = folderKey;
-    for (const { row, height } of transition.snapshot) {
-      const key = treeRowKey(row);
+    for (const entry of transition.snapshot) {
+      const { key } = entry;
       if (liveKeys.has(key)) {
         anchor = key;
         continue;
       }
-      if (projectedExitKeys.has(key)) continue;
+      if (!("row" in entry) || projectedExitKeys.has(key)) continue;
       projectedExitKeys.add(key);
       // Keep exits after their nearest surviving predecessor. When the
       // listing arrives, children of a collapsed folder stay below its row.
       const outerMotion = ancestorMotion(folderKey, animated, key);
-      const exit = projectAnimatedRow({ kind: "entry", row }, [...outerMotion, { path: folderKey, transition, height }], true);
+      const exit = projectAnimatedRow({ kind: "entry", row: entry.row }, [...outerMotion, { path: folderKey, transition, height: entry.height }], true);
       const anchored = exitsAfter.get(anchor);
       if (anchored) anchored.push(exit);
       else exitsAfter.set(anchor, [exit]);
