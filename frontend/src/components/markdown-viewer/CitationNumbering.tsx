@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { CitationNumbering } from "../../lib/citations";
+import type { CitationEvidenceSet } from "../../lib/citations/citation-evidence";
 
 const CitationNumberingContext = createContext<CitationNumbering | null>(null);
 
@@ -12,4 +13,15 @@ export function CitationNumberingProvider({ numbering, children }: { numbering: 
 
 export function useCitationNumbering(): CitationNumbering | null {
   return useContext(CitationNumberingContext);
+}
+
+
+const BibliographyContext = createContext<{ numbering: CitationNumbering; snapshot?: CitationEvidenceSet } | null>(null);
+
+export function BibliographyProvider({ numbering, snapshot, children }: { numbering: CitationNumbering; snapshot?: CitationEvidenceSet; children: ReactNode }) {
+  return <BibliographyContext.Provider value={{ numbering, snapshot }}>{children}</BibliographyContext.Provider>;
+}
+
+export function useBibliography() {
+  return useContext(BibliographyContext);
 }

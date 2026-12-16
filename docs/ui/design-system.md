@@ -37,6 +37,30 @@ controls, and caption size for subordinate metadata. Use the existing density
 utilities for panel, toolbar, and Composer geometry. Check actual touch targets
 on narrow layouts.
 
+## Conversation content
+
+The measured Virtuoso slot establishes the inline query container. Keep prose,
+user messages, suggestions and the Composer on a centered 780px column. Tables
+and code blocks share both edges of the text column, including when the
+Inspector narrows the conversation. Scroll long rows and source lines inside
+their blocks. Standalone figures and display math can use up to 1080px within
+the slot. Nested blocks stay within their parent. Check the slot after moving
+the Inspector divider, including when the sidebar is visible.
+
+Use the conversation aliases in `index.css` with Astryx dynamic type and the
+existing theme surfaces. Body text starts at 16px with 1.75 line height.
+The first three heading levels use 26, 22 and 18px at the default scale.
+Allow 14px between paragraphs, 24px around rich blocks, 32px before sections
+and 40px between turns. Use 12–13px for supporting labels.
+
+Each answer has one TurnFooter. Merge published versions within the turn in
+stable order. Fit up to three previews on one line. Keep file checks,
+verification warnings and failed deliveries visible even when details close.
+A single resource category can expand in a bounded scrolling panel. Copy and
+quote operate on the answer independently of which panel is mounted. Preserve
+the original bibliography in the answer and use its body numbering for copy.
+Use neutral hairlines and the shared focus, action and status colors.
+
 ## Desktop visual refinement (issue #337)
 
 The desktop workbench is neutral-first and content-led. Surfaces carry the

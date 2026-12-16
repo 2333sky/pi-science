@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { renderBlocks, renderTurn } from "./ConversationBlocks";
 import i18n from "../../i18n";
 import type { CodeRunner } from "../markdown-viewer/MarkdownViewer";
@@ -153,7 +154,7 @@ describe("turn-level conversation rendering", () => {
   it("renders artifacts after the final answer", () => {
     render(<>{renderBlocks([user("u1"), agent("a1", "final answer"), { kind: "artifact-summary", id: "turn-artifacts-t1", turnId: "t1", assistantMessageId: "a1", artifacts: [{ path: "work/plot.png", kind: "image", mime: "image/png", size: 10 }] }], codeRunner)}</>);
     expect(screen.getByText("final answer")).toBeInTheDocument();
-    expect(screen.getByLabelText(/generated/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /generated/i })).toBeInTheDocument();
   });
 });
 
@@ -206,8 +207,171 @@ describe("message quoting", () => {
     selectRange(output, 0, output, 2);
     expect(selectedTextWithin(frame)).toBeNull();
 
-    const code = container.querySelector("code")!.firstChild!;
-    selectRange(code, 0, code, 9);
+    const code = container.querySelector("code")!;
+    selectRange(code, 0, code, code.childNodes.length);
     expect(selectedTextWithin(frame)).toBe("print(42)");
+  });
+});
+
+it("combines late artifact summaries only within their owning turn", () => {
+  const summary = (turnId: string, start: number) => ({
+    kind: "artifact-summary" as const, id: turnId + start, turnId, assistantMessageId: turnId,
+    artifacts: Array.from({ length: 25 }, (_, i) => ({
+      path: `result-${start + i}.pdf`, kind: "file", mime: "application/pdf", size: 1,
+    })),
+  });
+  render(<>{renderBlocks([
+    user("one"), { ...agent("first", "First"), turnId: "first" }, summary("first", 0),
+    user("two"), { ...agent("second", "Second"), turnId: "second" }, summary("second", 0),
+    summary("first", 25),
+  ], codeRunner)}</>);
+  const all = screen.getByRole("button", { name: "GENERATED · 50" });
+  expect(screen.getByRole("button", { name: "GENERATED · 25" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByLabelText(/result-49/)).toBeNull();
+  fireEvent.click(all);
+  expect(screen.getByLabelText(/result-49/)).toBeVisible();
+  fireEvent.click(all);
+  expect(screen.queryByLabelText(/result-49/)).toBeNull();
+});
+
+
+describe("model-authored bibliographies", () => {
+  function renderAnswer(answer: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}>{renderBlocks([agent("a1", answer)], codeRunner)}</QueryClientProvider>);
+  }
+
+  it.each(["## 参考文献", "## Bibliography"])("folds %s and keeps matching citations once", (heading) => {
+    const answer = [
+      "See 10.1000/alpha and 10.1000/beta.",
+      "",
+      heading,
+      "1. A source with its original title. [DOI](https://doi.org/10.1000/alpha)",
+      "2. A bibliography-only source. 10.1000/gamma",
+      "",
+      "## Limitations",
+      "Small sample.",
+    ].join("\n");
+    renderAnswer(answer);
+    const references = screen.getByRole("button", { name: "References" });
+    expect(references).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Small sample.")).toBeVisible();
+    expect(screen.queryByText(/original title|bibliography-only source/)).toBeNull();
+    expect(screen.getByRole("link", { name: "References [1]" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "References [2]" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining(
+      "[1] A source with its original title. [DOI](https://doi.org/10.1000/alpha)\n2. A bibliography-only source. 10.1000/gamma",
+    ));
+    fireEvent.click(references);
+    const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
+    expect(panel.getByRole("link", { name: "DOI" })).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
+    expect(panel.queryByRole("link", { name: "10.1000/alpha" })).toBeNull();
+    expect(panel.getByText("[1]")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Source details · 10.1000/alpha" })).toBeVisible();
+    expect(panel.getByRole("link", { name: "10.1000/gamma" })).toBeVisible();
+    expect(panel.getByRole("link", { name: "10.1000/beta" })).toBeVisible();
+    expect(panel.queryByRole("button", { name: "References [3]" })).toBeNull();
+  });
+
+  it("uses body citation numbering as the primary number in the panel and copy", () => {
+    const answer = [
+      "See 10.1000/alpha, then 10.1000/beta.",
+      "",
+      "## References",
+      "1. Beta (2021).",
+      "   10.1000/beta",
+      "2. Alpha (2020). 10.1000/alpha",
+      "3. Original uncited entry. 10.1000/gamma",
+    ].join("\n");
+    renderAnswer(answer);
+    expect(screen.getByRole("link", { name: "References [1]" })).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
+    expect(screen.getByRole("link", { name: "References [2]" })).toHaveAttribute("href", "https://doi.org/10.1000/beta");
+
+    fireEvent.click(screen.getByRole("button", { name: "References" }));
+    const beta = screen.getByText(/Beta \(2021\)/).closest("li")!;
+    const alpha = screen.getByText(/Alpha \(2020\)/).closest("li")!;
+    const uncited = screen.getByText(/Original uncited entry/).closest("li")!;
+    expect(beta).toHaveClass("list-none");
+    expect(alpha).toHaveClass("list-none");
+    expect(uncited).not.toHaveClass("list-none");
+    expect(beta).toHaveTextContent(/^\[2\]Beta/);
+    expect(alpha).toHaveTextContent(/^\[1\]Alpha/);
+    expect(uncited).not.toHaveTextContent(/\[3\]/);
+    expect(within(beta).getByRole("link")).toHaveAttribute("href", "https://doi.org/10.1000/beta");
+    expect(within(alpha).getByRole("link")).toHaveAttribute("href", "https://doi.org/10.1000/alpha");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith([
+      "See 10.1000/alpha[1], then 10.1000/beta[2].",
+      "",
+      "## References",
+      "[2] Beta (2021).",
+      "   10.1000/beta",
+      "[1] Alpha (2020). 10.1000/alpha",
+      "3. Original uncited entry. 10.1000/gamma",
+    ].join("\n"));
+  });
+
+  it("supplies a numbered reference for an unnumbered bibliography paragraph", () => {
+    const paragraph = "Smith (2020). Paper title. https://doi.org/10.1000/alpha";
+    const answer = `See 10.1000/alpha.\n\n## References\n\n${paragraph}`;
+    renderAnswer(answer);
+    const href = "https://doi.org/10.1000/alpha";
+    expect(screen.getByRole("link", { name: "References [1]" })).toHaveAttribute("href", href);
+
+    const references = screen.getByRole("button", { name: "References" });
+    fireEvent.click(references);
+    const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
+    expect(panel.getByText("Smith (2020). Paper title.")).toBeVisible();
+    const row = panel.getByRole("link", { name: "10.1000/alpha" });
+    expect(row).toHaveAttribute("href", href);
+    expect(row.closest("li")).toHaveTextContent(/^\[1\]/);
+    expect(panel.getAllByText("[1]")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      `See 10.1000/alpha[1].\n\n## References\n\n${paragraph}\n[1] 10.1000/alpha — ${href}`,
+    );
+  });
+
+  it("supplies the remaining body number when one entry cites two sources", () => {
+    const entry = "Smith (2020). Paper title. 10.1000/alpha and arXiv:2401.12345v2";
+    const answer = `See 10.1000/alpha and arXiv:2401.12345v2.\n\n## References\n1. ${entry}`;
+    renderAnswer(answer);
+    const doi = "https://doi.org/10.1000/alpha";
+    const arxiv = "https://arxiv.org/abs/2401.12345v2";
+    expect(screen.getByRole("link", { name: "References [1]" })).toHaveAttribute("href", doi);
+    expect(screen.getByRole("link", { name: "References [2]" })).toHaveAttribute("href", arxiv);
+
+    const references = screen.getByRole("button", { name: "References" });
+    fireEvent.click(references);
+    const panel = within(document.getElementById(references.getAttribute("aria-controls")!)!);
+    const authored = panel.getByText(/Smith \(2020\)\. Paper title\./).closest("li")!;
+    expect(authored).toHaveTextContent(/^\[1\]/);
+    expect(within(authored).getByRole("link", { name: "10.1000/alpha" })).toHaveAttribute("href", doi);
+    expect(within(authored).getByRole("link", { name: "arXiv:2401.12345v2" })).toHaveAttribute("href", arxiv);
+    const row = panel.getByRole("link", { name: "2401.12345v2" });
+    expect(row).toHaveAttribute("href", arxiv);
+    expect(row.closest("li")).toHaveTextContent(/^\[2\]/);
+    expect(panel.getAllByText("[1]")).toHaveLength(1);
+    expect(panel.getAllByText("[2]")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      `See 10.1000/alpha[1] and arXiv:2401.12345v2[2].\n\n## References\n[1] ${entry}\n[2] 2401.12345v2 — ${arxiv}`,
+    );
+  });
+
+  it("keeps a bibliography-only answer collapsed and copies it verbatim", () => {
+    const answer = "## References\n1. An uncited work. 10.1000/gamma";
+    renderAnswer(answer);
+    expect(screen.queryByText(/An uncited work/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(answer);
+    fireEvent.click(screen.getByRole("button", { name: "References" }));
+    expect(screen.getByText(/An uncited work/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "References [1]" })).toBeNull();
   });
 });

@@ -34,7 +34,7 @@ async function openSidebarFile(page: import("@playwright/test").Page, testInfo: 
 test("sidebar file opens the inspector with a markdown preview", async ({ page }, testInfo) => {
   await openSidebarFile(page, testInfo);
   await expect(page.getByRole("tabpanel").locator('[data-variant="file"]')).toBeVisible();
-  await expect(page.getByText("Fold change report")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("Fold change report")).toBeVisible();
   // The composer stays usable with the inspector open — the same state the
   // former separate file-preview / with-composer tests both captured. They
   // were fully redundant (identical layout and assertions on the settled
@@ -48,7 +48,7 @@ import { previewFiles, previewPdf } from "./fixtures/preview-files";
 test("focus preserves the document and returns to the expanded workspace", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop") && testInfo.project.name !== "wide", "focus is a desktop action");
   await openSidebarFile(page, testInfo);
-  await expect(page.getByText("Fold change report")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("Fold change report")).toBeVisible();
   const viewport = page.getByRole("tabpanel").locator("[data-preview-viewport]");
   await viewport.dispatchEvent("wheel", { deltaY: -48, ctrlKey: true, cancelable: true });
   await chooseLayout(page, "Expand preview panel");

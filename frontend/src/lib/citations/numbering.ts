@@ -1,4 +1,8 @@
-import { scanCitations, type Citation } from "./citations";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { identifierFromUrl, scanCitations, type Citation } from "./citations";
 
 /** One cited source inside one document version, carrying the number that
  *  version gives it. Numbering is presentation, not identity: `id` stays the
@@ -33,6 +37,8 @@ export interface CitationReferenceDetail {
 }
 
 export interface ReferenceOptions {
+  /** Existing body numbering for this exact Markdown revision. */
+  numbering?: CitationNumbering;
   /** Heading for the list. Defaults to `References`. */
   heading?: string;
   details?: ReadonlyMap<number, CitationReferenceDetail>;
@@ -41,9 +47,11 @@ export interface ReferenceOptions {
 /** A heading that starts a reference list. Both the English and the Chinese
  *  headings are recognised, because an answer written in Chinese uses the
  *  second and a rule that only knew the first appended a duplicate list. */
-const REFERENCE_HEADING = /^(#{1,6})[ \t]+(?:references|bibliography|works cited|参考文献|引用文献|参考书目)[ \t]*:?[ \t]*$/i;
-const HEADING_LINE = /^(#{1,6})[ \t]+\S/;
-const ENTRY_LINE = /^([ \t]*)(?:\[(\d{1,3})\]|\d{1,3}[.)、]|[-*•])[ \t]+(.*)$/;
+const REFERENCE_TITLE = /^(?:references|bibliography|works cited|参考文献|引用文献|参考书目)\s*[:：]?$/i;
+const REFERENCE_WORD = /references|bibliography|works cited|参考文献|引用文献|参考书目/i;
+const referenceParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+const LIST_MARKER = /^(?:\d{1,9}[.)]|[-+*])[ \t]+/;
+const TEXT_MARKER = /^(?:\[\d{1,9}\]|\d{1,9}、|•)[ \t]+/;
 
 export interface ReferenceSection {
   /** Offset of the heading line. */
@@ -54,44 +62,65 @@ export interface ReferenceSection {
   level: number;
 }
 
-function lineSpans(markdown: string): Array<{ text: string; start: number; end: number }> {
-  const spans: Array<{ text: string; start: number; end: number }> = [];
-  let start = 0;
-  for (;;) {
-    const newline = markdown.indexOf("\n", start);
-    const end = newline === -1 ? markdown.length : newline;
-    spans.push({ text: markdown.slice(start, end), start, end });
-    if (newline === -1) return spans;
-    start = newline + 1;
-  }
-}
-
-/** Every reference list in the document. A source that appears only in one of
- *  these is a bibliography entry the answer printed, not a place the answer
- *  cited it, so it must not take a body number: guessing which sentence it
- *  belongs to would invent a link the document never made. */
+/** Only top-level Markdown headings can open or close a bibliography. */
 export function referenceSections(markdown: string): ReferenceSection[] {
-  const spans = lineSpans(markdown);
+  if (!REFERENCE_WORD.test(markdown)) return [];
   const sections: ReferenceSection[] = [];
-  for (let index = 0; index < spans.length; index += 1) {
-    const heading = REFERENCE_HEADING.exec(spans[index]!.text);
-    if (!heading) continue;
-    const level = heading[1]!.length;
-    let end = markdown.length;
-    let resume = spans.length;
-    for (let next = index + 1; next < spans.length; next += 1) {
-      const other = HEADING_LINE.exec(spans[next]!.text);
-      if (other && other[1]!.length <= level) { end = spans[next]!.start; resume = next; break; }
+  for (const node of referenceParser.parse(markdown).children) {
+    if (node.type !== "heading" || node.position?.start.offset === undefined) continue;
+    const start = node.position.start.offset - node.position.start.column + 1;
+    const previous = sections.at(-1);
+    if (previous?.end === markdown.length) {
+      if (node.depth > previous.level) continue;
+      previous.end = start;
     }
-    sections.push({ start: spans[index]!.start, end, level });
-    index = resume - 1;
+    if (node.children.length !== 1 || node.children[0]?.type !== "text") continue;
+    if (REFERENCE_TITLE.test(node.children[0].value.trim())) {
+      sections.push({ start, end: markdown.length, level: node.depth });
+    }
   }
   return sections;
 }
 
-function blankReferenceSection(markdown: string): string {
+type ReferenceNode = {
+  type: string;
+  url?: string;
+  children?: readonly ReferenceNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+};
+
+function walkReferenceNodes(node: ReferenceNode, visit: (node: ReferenceNode) => void) {
+  visit(node);
+  node.children?.forEach(child => walkReferenceNodes(child, visit));
+}
+
+export function splitReferenceSections(markdown: string, sections: ReferenceSection[]) {
+  if (!sections.length) return { body: markdown, bibliography: "", bibliographyKeys: new Set<string>() };
+  const bibliographyKeys = new Set<string>();
+  const bibliography = sections.map(({ start, end }) => markdown.slice(start, end)).join("\n\n");
+  for (const source of scanCitations(bibliography)) bibliographyKeys.add(`${source.kind}:${source.requested_id}`);
+  const definitions: string[] = [];
+  walkReferenceNodes(referenceParser.parse(markdown), node => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    if (node.type === "definition") definitions.push(markdown.slice(start, end));
+    if (node.type === "link" && node.url && withinReferenceList(start, sections)) {
+      const source = identifierFromUrl(node.url);
+      if (source) bibliographyKeys.add(`${source.kind}:${source.requested_id}`);
+    }
+  });
+  // Keep Markdown link definitions available on both sides of the split,
+  // including definitions used across the boundary.
+  const prefix = definitions.length ? definitions.join("\n") + "\n\n" : "";
+  const body = sections.map(({ start }, index) => markdown.slice(sections[index - 1]?.end ?? 0, start))
+    .concat(markdown.slice(sections.at(-1)!.end)).join("");
+  return { body: body.trim() ? prefix + body : "", bibliography: prefix + bibliography, bibliographyKeys };
+}
+
+function blankReferenceSection(markdown: string, sections: ReferenceSection[]): string {
   const chars = markdown.split("");
-  for (const section of referenceSections(markdown)) {
+  for (const section of sections) {
     for (let index = section.start; index < section.end; index += 1) if (chars[index] !== "\n") chars[index] = " ";
   }
   return chars.join("");
@@ -106,8 +135,8 @@ function numberFor(numbering: CitationNumbering, kind: Citation["kind"], request
  *  appears and by nothing else. Two versions of one answer produce their own
  *  numbering from their own text, so a regenerated answer can never inherit
  *  the previous answer's numbers. */
-export function numberCitations(markdown: string): CitationNumbering {
-  const body = blankReferenceSection(markdown);
+export function numberCitations(markdown: string, sections = referenceSections(markdown)): CitationNumbering {
+  const body = sections.length ? blankReferenceSection(markdown, sections) : markdown;
   const bySource = new Map<string, CitationSource>();
   for (const occurrence of scanCitations(body)) {
     const key = `${occurrence.kind}:${occurrence.requested_id}`;
@@ -183,7 +212,7 @@ function withinReferenceList(at: number, sections: ReferenceSection[]): boolean 
  *  answer wrote keeps its authors, title and year, and a section printed after
  *  the list survives. */
 export function withReferences(markdown: string, options: ReferenceOptions = {}): string {
-  const numbering = numberCitations(markdown);
+  const numbering = options.numbering ?? numberCitations(markdown);
   if (!numbering.sources.length) return markdown;
   const sections = referenceSections(markdown);
   const insertions = scanCitations(markdown).flatMap((occurrence) => {
@@ -199,31 +228,97 @@ export function withReferences(markdown: string, options: ReferenceOptions = {})
   return shifted.length ? rewriteReferenceLists(out, shifted, numbering, options) : `${out.trimEnd()}\n\n${referencesText(numbering, options)}\n`;
 }
 
-/** Give every entry in an existing list the number the body gave its source,
- *  and append an entry for a source the list forgot. An entry that names no
- *  source the body cites is left exactly as written: it may be a note rather
- *  than a bibliography line, and dropping it would lose the answer's own text. */
-function rewriteReferenceLists(markdown: string, sections: ReferenceSection[], numbering: CitationNumbering, options: ReferenceOptions): string {
-  let out = markdown;
-  for (const section of [...sections].reverse()) out = rewriteReferenceList(out, section, numbering, options);
-  return out;
+interface ReferenceEntry {
+  start: number;
+  end: number;
+  number: number;
+  listItem: boolean;
 }
 
-function rewriteReferenceList(markdown: string, section: ReferenceSection, numbering: CitationNumbering, options: ReferenceOptions): string {
-  const covered = new Set<number>();
-  const rewritten = markdown.slice(section.start, section.end).split("\n").map((line) => {
-    const entry = ENTRY_LINE.exec(line);
-    if (!entry) return line;
-    const [, indent = "", , rest = ""] = entry;
-    const source = scanCitations(rest)[0];
-    if (!source) return line;
+/** Locate the prefixes the model wrote. The same entries drive the panel and
+ *  copied Markdown, including items with a DOI on a continuation line. */
+export function bibliographyEntries(markdown: string, numbering: CitationNumbering): ReferenceEntry[] {
+  if (!numbering.sources.length) return [];
+  const entries: ReferenceEntry[] = [];
+
+  function matchEntry(start: number, text: string, marker: RegExp, listItem: boolean, content: ReferenceNode) {
+    const prefix = marker.exec(text)?.[0];
+    if (!prefix) return;
+    let source: Pick<Citation, "kind" | "requested_id"> | undefined = scanCitations(text.slice(prefix.length))[0];
+    if (!source) {
+      const end = start + text.length;
+      walkReferenceNodes(content, node => {
+        const at = node.position?.start.offset;
+        if (!source && node.type === "link" && node.url && at !== undefined && at >= start && at < end) {
+          source = identifierFromUrl(node.url) ?? undefined;
+        }
+      });
+    }
+    if (!source) return;
     const number = numberFor(numbering, source.kind, source.requested_id);
-    if (number === null) return line;
-    covered.add(number);
-    return `${indent}[${number}] ${rest}`;
-  }).join("\n");
-  const missing = numbering.sources.filter((source) => !covered.has(source.number));
-  const atDocumentEnd = section.end >= markdown.length;
-  const tail = missing.length ? `${rewritten.replace(/\s*$/, "")}\n${missing.map((source) => referenceLine(source, options.details?.get(source.number))).join("\n")}${atDocumentEnd ? "" : "\n\n"}` : rewritten;
-  return `${markdown.slice(0, section.start)}${tail}${markdown.slice(section.end)}`;
+    if (number !== null) entries.push({ start, end: start + prefix.length, number, listItem });
+  }
+
+  walkReferenceNodes(referenceParser.parse(markdown), node => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    if (node.type === "listItem") {
+      const first = node.children?.[0];
+      const contentEnd = first?.type === "paragraph" ? first.position?.end.offset : undefined;
+      if (contentEnd !== undefined && first) matchEntry(start, markdown.slice(start, contentEnd), LIST_MARKER, true, first);
+    } else if (node.type === "paragraph") {
+      for (const line of markdown.slice(start, end).matchAll(/[^\r\n]+/g)) {
+        matchEntry(start + line.index, line[0], TEXT_MARKER, false, node);
+      }
+    }
+  });
+  return entries;
+}
+
+function replaceEntryMarkers(markdown: string, entries: ReferenceEntry[], marker: (number: number) => string): string {
+  let output = markdown;
+  for (const entry of [...entries].sort((left, right) => right.start - left.start)) {
+    output = output.slice(0, entry.start) + marker(entry.number) + output.slice(entry.end);
+  }
+  return output;
+}
+
+function referencesWithoutEntryNumbers(numbering: CitationNumbering, entries: readonly ReferenceEntry[]): CitationSource[] {
+  const covered = new Set(entries.map(entry => entry.number));
+  return numbering.sources.filter(source => !covered.has(source.number));
+}
+
+/** Only entries with a rendered primary number cover a body citation. A source
+ *  mentioned in an unnumbered paragraph or alongside the primary source still
+ *  needs its numbered row. */
+export function formatBibliographyForDisplay(markdown: string, numbering: CitationNumbering) {
+  const entries = bibliographyEntries(markdown, numbering);
+  return {
+    // Encode literal brackets so the Markdown math pass leaves them alone.
+    text: replaceEntryMarkers(markdown, entries.filter(entry => !entry.listItem), number => `&#91;${number}&#93; `),
+    additionalReferences: { sources: referencesWithoutEntryNumbers(numbering, entries) },
+  };
+}
+
+/** Keep unmatched entries and supply the remaining body numbers in one list
+ *  after the last bibliography section. */
+function rewriteReferenceLists(markdown: string, sections: ReferenceSection[], numbering: CitationNumbering, options: ReferenceOptions): string {
+  const lists = sections.map(section => {
+    const text = markdown.slice(section.start, section.end);
+    return { text, entries: bibliographyEntries(text, numbering) };
+  });
+  const rewritten = lists.map(({ text, entries }) => replaceEntryMarkers(text, entries, number => `[${number}] `));
+  const missing = referencesWithoutEntryNumbers(numbering, lists.flatMap(list => list.entries));
+  if (missing.length) {
+    const index = rewritten.length - 1;
+    const appended = missing.map(source => referenceLine(source, options.details?.get(source.number))).join("\n");
+    rewritten[index] = `${rewritten[index]!.trimEnd()}\n${appended}${sections[index]!.end < markdown.length ? "\n\n" : ""}`;
+  }
+  let output = markdown;
+  for (let index = sections.length - 1; index >= 0; index -= 1) {
+    const { start, end } = sections[index]!;
+    output = output.slice(0, start) + rewritten[index] + output.slice(end);
+  }
+  return output;
 }

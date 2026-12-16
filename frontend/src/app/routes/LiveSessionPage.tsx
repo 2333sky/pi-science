@@ -318,7 +318,7 @@ export function LiveSessionPage() {
                     ),
                   }}
                   itemContent={(_index, turn) => renderConversationTurnSlot(turn, (safeTurn) => (
-                    <div className="mx-auto w-full max-w-[calc(var(--conversation-content-width)+4rem)] px-4 pb-3 sm:px-8">
+                    <div className="conversation-slot w-full px-4 sm:px-8">
                       {renderTurn(safeTurn, conversationCodeRunner, actionTextByBlock)}
                       {showSuggestions && safeTurn.blocks.some((block) => block.id === suggestionAnchorBlockId) && (
                         <div className="mt-3 flex flex-wrap gap-2" aria-label={t("conversation.suggestions")}>

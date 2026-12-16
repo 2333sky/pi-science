@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { highlightSource } from "../code-viewer/CodeViewer";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/ui";
@@ -23,6 +24,7 @@ export function CodeBlockFrame({
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
+  const html = useMemo(() => language && !streaming ? highlightSource(code, language).html : undefined, [code, language, streaming]);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -41,13 +43,13 @@ export function CodeBlockFrame({
   };
 
   return (
-    <div className={cn("my-3 rounded-card bg-surface-2/75 text-[13px] leading-5", streaming && "code-stream-bar")}>
+    <div className={cn("conversation-code my-3 rounded-card border border-border bg-surface text-[0.8125rem] leading-5", streaming && "code-stream-bar")}>
       {/* The banner is chrome, not message prose: its language label and action
           labels must not land in a text selection, or a quote would report words
           the message never contained. */}
-      <div className="sticky top-0 z-[6] flex select-none items-center gap-2 rounded-t-card bg-surface-2/95 px-3 py-1.5 backdrop-blur-sm">
+      <div className="sticky top-0 z-[6] flex select-none items-center gap-2 rounded-t-card border-b border-border bg-surface-2 px-3 py-1.5">
         {language && (
-          <span className="min-w-0 truncate font-mono text-[11px] font-medium text-muted">{language}</span>
+          <span className="min-w-0 truncate font-mono text-xs font-medium text-muted">{language}</span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {bannerExtra}
@@ -72,7 +74,7 @@ export function CodeBlockFrame({
         tabIndex={0}
         className={cn("overflow-x-auto rounded-b-card p-3 font-mono focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent/60 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-text", preClassName)}
       >
-        {children}
+        {html ? <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} /> : children}
       </pre>
     </div>
   );
