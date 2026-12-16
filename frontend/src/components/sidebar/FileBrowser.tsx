@@ -1466,6 +1466,7 @@ export function FileBrowser({
                     starts={stickyLayout.starts}
                     ends={stickyLayout.ends}
                     coarsePointer={coarsePointer}
+                    dropTarget={dropTarget}
                     onToggle={(entry) => void toggleFolder(treeRowKey(entry))}
                   />
                 )}

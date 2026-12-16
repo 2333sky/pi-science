@@ -157,68 +157,90 @@ test("file tree guides and height transitions track active paths, input and moti
   await expect(first).toHaveCount(0);
 });
 
-test("keeps a reversed subtree in place while a fresh listing is pending", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-light", "exercise the height handoff in desktop Chromium");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  const original = files("a", 8);
-  const fresh = [...original.slice(1), { ...original[0], name: "updated.txt", path: "a/updated.txt" }];
-  let releaseResponse!: () => void;
-  const responseGate = new Promise<void>((resolve) => { releaseResponse = resolve; });
-  let visits = 0;
-  await page.route("**/api/files?*", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("subdir");
-    if (path !== "a") return route.fulfill({ json: [folder("a"), folder("b")] });
-    if (++visits === 1) return route.fulfill({ json: original });
-    await responseGate;
-    await route.fulfill({ json: fresh });
+for (const [oldCount, newCount, delay, outcome] of [
+  [8, 2, 64], [2, 8, 384], [8, 0, 384], [8, 2, 384], [8, 8, 384, "replace"],
+  [8, 2, 64, "error"], [8, 2, 64, "cancel"],
+] as const) {
+  test(`reconciles ${oldCount} to ${newCount} files after reopening with a ${delay}ms listing${outcome ? ` (${outcome})` : ""}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-light", "exercise the height handoff in desktop Chromium");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const original = files("a", oldCount);
+    const fresh = files("a", newCount);
+    if (outcome === "replace") fresh[0] = { ...fresh[0]!, name: "updated.txt", path: "a/updated.txt" };
+    const retainedCount = outcome === "replace" ? newCount - 1 : Math.min(oldCount, newCount);
+    let releaseResponse!: () => void;
+    const responseGate = new Promise<void>((resolve) => { releaseResponse = resolve; });
+    let visits = 0;
+    await page.route("**/api/files?*", async (route) => {
+      const path = new URL(route.request().url()).searchParams.get("subdir");
+      if (path !== "a") return route.fulfill({ json: [folder("a"), folder("b")] });
+      if (++visits === 1) return route.fulfill({ json: original });
+      await responseGate;
+      if (outcome === "error") return route.fulfill({ status: 404, json: { error: "Listing unavailable" } });
+      await route.fulfill({ json: fresh });
+    });
+    await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
+    const tree = page.getByRole("tree");
+    const a = row(tree, "a");
+    const below = () => row(tree, "b").evaluate((element) => element.getBoundingClientRect().top);
+    const snapshots = tree.locator("[inert][aria-hidden='true']");
+    await expect(a).toBeVisible();
+    await page.clock.install({ time: new Date(FIXED_NOW) });
+    await page.clock.pauseAt(new Date(new Date(FIXED_NOW).getTime() + 1000));
+    const initial = await below();
+    await a.dispatchEvent("click");
+    await expect(row(tree, original[0]!.path)).toBeVisible();
+    await page.clock.runFor(256);
+    // Expire the cached listing without running the background polling timer.
+    await page.clock.setSystemTime(new Date(new Date(FIXED_NOW).getTime() + 10_000));
+    const fullHeight = await below();
+    expect(fullHeight - initial).toBe(oldCount * 32);
+    await a.dispatchEvent("click");
+    await expect(snapshots).toHaveCount(oldCount);
+    await page.clock.runFor(128);
+    const collapsed = await below();
+    expect(collapsed).toBeLessThan(fullHeight);
+    expect(collapsed).toBeGreaterThan(initial);
+
+    await a.dispatchEvent("click");
+    await expect.poll(() => visits, { timeout: 5_000 }).toBe(2);
+    expect(await below()).toBe(collapsed);
+    await page.clock.runFor(delay);
+    const beforeListing = await below();
+    expect(beforeListing).toBeGreaterThan(collapsed);
+    if (delay >= 240) expect(beforeListing).toBe(fullHeight);
+
+    await expect(a.locator(".animate-spin")).toHaveCount(1);
+    if (outcome === "cancel") {
+      await a.dispatchEvent("click");
+      await expect(a).toHaveAttribute("aria-expanded", "false");
+    }
+    const response = page.waitForResponse((result) => new URL(result.url()).searchParams.get("subdir") === "a");
+    releaseResponse();
+    await response;
+    await expect(a.locator(".animate-spin")).toHaveCount(0);
+    if (outcome === "error" || outcome === "cancel") {
+      if (outcome === "error") await expect(tree.getByText("Listing unavailable")).toBeVisible();
+      await page.clock.runFor(256);
+      await expect(snapshots).toHaveCount(0);
+      await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+      await expect(tree.getByRole("treeitem")).toHaveCount(2);
+      return;
+    }
+    await expect(tree.getByRole("treeitem")).toHaveCount(2 + newCount);
+    await expect(snapshots).toHaveCount(oldCount - retainedCount);
+    const minimumRows = newCount - retainedCount;
+    expect(await below()).toBeCloseTo(beforeListing + minimumRows, 0);
+    if (minimumRows) {
+      const firstNew = row(tree, fresh.find((entry) => !original.some((old) => old.path === entry.path))!.path);
+      expect(await firstNew.evaluate((node) => node.closest("[data-file-tree-row]")!.getBoundingClientRect().height)).toBe(1);
+    }
+    await page.clock.runFor(256);
+    await expect(snapshots).toHaveCount(0);
+    await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+    expect(await below()).toBe(initial + newCount * 32);
   });
-  await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
-  const tree = page.getByRole("tree");
-  const a = row(tree, "a");
-  const below = () => row(tree, "b").evaluate((element) => element.getBoundingClientRect().top);
-  const snapshots = tree.locator("[inert][aria-hidden='true']");
-  await expect(a).toBeVisible();
-  await page.clock.install({ time: new Date(FIXED_NOW) });
-  await page.clock.pauseAt(new Date(new Date(FIXED_NOW).getTime() + 1000));
-  const initial = await below();
-  await a.dispatchEvent("click");
-  await expect(row(tree, original[0]!.path)).toBeVisible();
-  await page.clock.runFor(256);
-  // Expire the cached listing without running the background polling timer.
-  await page.clock.setSystemTime(new Date(new Date(FIXED_NOW).getTime() + 10_000));
-  const fullHeight = await below();
-  expect(fullHeight - initial).toBe(8 * 32);
-  await a.dispatchEvent("click");
-  await expect(snapshots).toHaveCount(8);
-  await page.clock.runFor(128);
-  let previous = await below();
-  expect(previous).toBeLessThan(fullHeight);
-  expect(previous).toBeGreaterThan(initial);
-
-  await a.dispatchEvent("click");
-  await expect.poll(() => visits, { timeout: 5_000 }).toBe(2);
-  expect(await below()).toBe(previous);
-  for (let frame = 0; frame < 32; frame += 1) {
-    await page.clock.runFor(16);
-    const top = await below();
-    expect(top).toBeGreaterThanOrEqual(previous);
-    expect(top).toBeLessThanOrEqual(fullHeight);
-    previous = top;
-    expect(await snapshots.count()).toBe(8);
-    expect(await tree.getByRole("treeitem").count()).toBe(2);
-  }
-  expect(previous).toBe(fullHeight);
-
-  releaseResponse();
-  await expect(row(tree, "a/updated.txt")).toBeVisible();
-  await expect(snapshots).toHaveCount(0);
-  await expect(tree.getByRole("treeitem")).toHaveCount(10);
-  await expect(row(tree, original[0]!.path)).toHaveCount(0);
-  await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
-  expect(await below()).toBe(fullHeight);
-  await page.clock.runFor(256);
-  expect(await below()).toBe(fullHeight);
-});
+}
 
 test("expands a child continuously while its parent is still opening", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "measure overlapping height transitions in Chromium");
@@ -268,8 +290,8 @@ test("expands a child continuously while its parent is still opening", async ({ 
   expect(await below()).toBe(initial + 10 * 32);
 });
 
-for (const [childMotion, reopenChild] of [["opening", false], ["closing", false], ["closing", true]] as const) {
-  test(`collapsing a parent preserves the height of a child that is ${childMotion}${reopenChild ? " and then reopens" : ""}`, async ({ page }, info) => {
+for (const [childMotion, reopenChild, renameDuringHandoff] of [["opening", false], ["opening", false, true], ["closing", false], ["closing", true]] as const) {
+  test(`collapsing a parent preserves the height of a child that is ${childMotion}${reopenChild ? " and then reopens" : renameDuringHandoff ? " while a restored file is renamed" : ""}`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-light", "exercise nested height transitions in Chromium");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await mockTree(page, {
@@ -326,6 +348,24 @@ for (const [childMotion, reopenChild] of [["opening", false], ["closing", false]
     await expect(snapshots).toHaveCount(expectedExitCount);
     expect(await topOf(b)).toBeCloseTo(childTop, 0);
     expect(await below()).toBeCloseTo(previous, 0);
+    if (renameDuringHandoff) {
+      const file = row(tree, "a/b/sample-0000.txt");
+      await file.dispatchEvent("contextmenu", { button: 2, clientX: 400, clientY: 300 });
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).dispatchEvent("click");
+      const editor = tree.getByRole("textbox", { name: "Rename" });
+      await expect(editor).toBeFocused();
+      await editor.fill("renamed.txt");
+      await expect(tree.locator('[title="a/b/sample-0000.txt"]')).toHaveCount(0);
+      const inputNode = await editor.elementHandle();
+      await page.clock.runFor(256);
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue("renamed.txt");
+      expect(await inputNode!.evaluate((node) => node.isConnected)).toBe(true);
+      await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+      await editor.press("Escape");
+      await expect(file).toBeVisible();
+      return;
+    }
     const reopenFrame = 4;
     for (let frame = 0; frame < (reopenChild ? 16 + reopenFrame : 16); frame += 1) {
       const childHasReopened = reopenChild && frame >= reopenFrame;
@@ -414,6 +454,61 @@ test("collapsing an offscreen sticky folder restores keyboard focus with a long 
   await stickyA.click();
   await expect(stickyA).toHaveCount(0);
   await expect(search).toBeFocused();
+});
+
+test("keeps an outer sticky folder during a child exit and uploads to its compact path", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-light", "exercise desktop file drop and sticky geometry");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const parent = "a/compact";
+  const child = `${parent}/b`;
+  await mockTree(page, {
+    "": [folder("a")],
+    a: [folder(parent)],
+    [parent]: [folder(child), ...files(parent, 60)],
+    [child]: files(child, 8),
+  });
+  await page.route("**/api/files/upload?*", (route) => route.fulfill({ json: { ok: true } }));
+  await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
+  const tree = page.getByRole("tree");
+  const scroller = tree.locator('[data-virtuoso-scroller="true"]');
+  const stickyParent = tree.locator(`[data-file-tree-sticky="${parent}"]`);
+  const stickyChild = tree.locator(`[data-file-tree-sticky="${child}"]`);
+  await expect(row(tree, "a")).toBeVisible();
+  await page.clock.install({ time: new Date(FIXED_NOW) });
+  await page.clock.pauseAt(new Date(new Date(FIXED_NOW).getTime() + 1000));
+  await row(tree, "a").dispatchEvent("click");
+  await expect(row(tree, child)).toBeVisible();
+  await page.clock.runFor(256);
+  await row(tree, child).dispatchEvent("click");
+  await expect(row(tree, `${child}/sample-0000.txt`)).toBeVisible();
+  await page.clock.runFor(256);
+
+  await scrollTree(scroller, 32 * 4);
+  await page.clock.runFor(16);
+  await expect(stickyChild).toBeVisible();
+  const search = page.getByRole("searchbox");
+  await search.focus();
+  await stickyChild.dispatchEvent("click");
+  await expect(tree.locator("[inert]")).toHaveCount(8);
+  await page.clock.runFor(32);
+  await expect(stickyParent).toBeVisible();
+  await expect(stickyChild).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await page.clock.runFor(240);
+  await expect(tree.locator("[inert]")).toHaveCount(0);
+  await expect(stickyParent).toBeVisible();
+
+  const data = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["sample"], "sample-upload.txt", { type: "text/plain" }));
+    return transfer;
+  });
+  const label = stickyParent.getByText("a/compact");
+  await label.dispatchEvent("dragover", { dataTransfer: data });
+  await expect(stickyParent).toHaveAttribute("data-drop-state", "valid");
+  const upload = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/files/upload");
+  await label.dispatchEvent("drop", { dataTransfer: data });
+  expect(new URL((await upload).url()).searchParams.get("path")).toBe(`${parent}/sample-upload.txt`);
 });
 
 test.describe("touch file tree", () => {

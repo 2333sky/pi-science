@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { EditRow } from "../../lib/workspace/inline-file-edit";
-import { isTreeDescendant, treeRowKey, type FileTreePath } from "./file-tree-layout";
+import { isTreeDescendant, logicalRowKey, treeRowKey, type FileTreePath } from "./file-tree-layout";
 
 const DURATION = 240;
 // Every animated item needs a fresh Virtuoso measurement during the transition.
@@ -26,7 +26,8 @@ interface Transition<T> {
   snapshot: readonly SnapshotRow<T>[];
   heights: readonly RowHeight[];
   liveHeights?: Map<string, RowHeight>;
-  exitHandoffs?: Map<string, ExitHandoff<T>>;
+  replacedExitFactors?: Map<string, ReadonlySet<number>>;
+  settledRows?: Set<string>;
 }
 
 interface RowMotion<T> {
@@ -192,16 +193,12 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     // Keep it inert at that height and hand it over to the fresh listing in the same render.
     const listingReady = listingRows !== undefined;
     const inherited = listingRows && inheritedExits(path, listingRows);
-    const needsHeightHandoff = listingReady && (Boolean(inherited?.size)
-      || existing?.snapshot.some(({ height }) => !sameHeight(height, FULL_ROW)));
-    if (listingReady && existing?.progress === 1 && !needsHeightHandoff) {
-      stop(path);
-      return;
-    }
+    const needsHeightHandoff = listingReady && (Boolean(inherited?.size) || Boolean(existing?.snapshot.length));
     if (existing) removeProgress(root.current, existing);
     const transition: Transition<T> = existing ?? {
       id: nextId.current++, progress: 1 - target, target, snapshot, heights: [FULL_ROW], waitingForListing: false,
     };
+    transition.settledRows = undefined;
     if (takeOver) transition.progress = 1;
     if (needsHeightHandoff) {
       // A reopened parent can bring back a partly expanded child. Grow matching
@@ -214,15 +211,15 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
         return { row, height: { start, end: 0 } };
       });
       if (inherited?.size) {
-        const exitHandoffs = new Map(transition.exitHandoffs);
+        const replacedExitFactors = new Map(transition.replacedExitFactors);
         for (const [key, handoff] of inherited) {
           const { source } = handoff;
           // Keep outer factors from the exit and replace its owner's fraction
           // with a child transition starting at exactly that same fraction.
           liveHeights.set(key, { start: heightAt(source.transition.progress, source.height), end: 1 });
-          exitHandoffs.set(key, handoff);
+          replacedExitFactors.set(key, handoff.replacedFactors);
         }
-        transition.exitHandoffs = exitHandoffs;
+        transition.replacedExitFactors = replacedExitFactors;
       }
       transition.liveHeights = liveHeights;
       transition.progress = 0;
@@ -245,24 +242,26 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
 
   const syncRows = useCallback((rows: readonly FileTreeRenderRow<T>[]) => {
     const next = new Map<string, readonly RowMotion<T>[]>();
-    const claimedExits = new Map<Transition<T>, Set<string>>();
+    const liveKeys = new Set<string>();
     for (const { item, exiting, motion } of rows) {
-      if (!motion) continue;
-      if (motion.length > 1) next.set(combinedMotionProperty(motion), motion);
-      if (exiting || item.kind !== "entry") continue;
-      const key = treeRowKey(item.row);
-      for (const { transition } of motion) {
-        const source = transition.exitHandoffs?.get(key)?.source.transition;
-        if (!source) continue;
-        const claimed = claimedExits.get(source);
-        if (claimed) claimed.add(key);
-        else claimedExits.set(source, new Set([key]));
+      if (motion && motion.length > 1) next.set(combinedMotionProperty(motion), motion);
+      const key = logicalRowKey(item);
+      if (exiting || !key) continue;
+      liveKeys.add(key);
+      if (item.kind === "editor") {
+        // A rename input is shown at full height. Cancelling the edit should
+        // bring back the file at that same height even mid-transition.
+        for (const [path, transition] of transitions.current) {
+          if (isTreeDescendant(key, path)) (transition.settledRows ??= new Set()).add(key);
+        }
       }
     }
-    // Release only rows that actually returned in the listing. Removed files
-    // keep exiting, while claimed snapshots can't reappear on a later collapse.
-    for (const [source, keys] of claimedExits) {
-      source.snapshot = source.snapshot.filter(({ row }) => !keys.has(treeRowKey(row)));
+    // Once a live row or its rename editor owns a key, retire the snapshot.
+    // Unmatched entries retain their height and finish exiting independently.
+    for (const transition of transitions.current.values()) {
+      if (transition.snapshot.length) {
+        transition.snapshot = transition.snapshot.filter(({ row }) => !liveKeys.has(treeRowKey(row)));
+      }
     }
     for (const property of composedRows.current.keys()) {
       if (!next.has(property)) root.current?.style.removeProperty(property);
@@ -298,14 +297,14 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
 function ancestorMotion<T>(key: string, transitions: ReadonlyMap<string, Transition<T>>, rowKey = key): RowMotion<T>[] {
   const motion: RowMotion<T>[] = [];
   for (const [path, transition] of transitions) {
-    if (!isTreeDescendant(key, path)) continue;
+    if (!isTreeDescendant(key, path) || transition.settledRows?.has(rowKey)) continue;
     motion.push({ path, transition, height: transition.liveHeights?.get(rowKey) ?? FULL_ROW });
   }
   return motion;
 }
 
 function applyExitHandoffs<T>(key: string, motion: readonly RowMotion<T>[]) {
-  const replaced = motion.flatMap(({ transition }) => [...(transition.exitHandoffs?.get(key)?.replacedFactors ?? [])]);
+  const replaced = motion.flatMap(({ transition }) => [...(transition.replacedExitFactors?.get(key) ?? [])]);
   return replaced.length ? motion.filter(({ transition }) => !replaced.includes(transition.id)) : motion;
 }
 
@@ -325,7 +324,7 @@ export function projectFileTreeMotion<T extends FileTreePath>(
   bounds: ReadonlyMap<string, { start: number; end: number }>,
 ): FileTreeRenderRow<T>[] {
   if (!transitions.size) return rows.map((item) => ({ item }));
-  const liveKeys = new Set(rows.flatMap((item) => item.kind === "entry" ? [treeRowKey(item.row)] : []));
+  const liveKeys = new Set(rows.map(logicalRowKey).filter((key) => key !== undefined));
   const animated = new Map(transitions);
   for (const item of rows) {
     if (item.kind !== "entry" || !animated.has(treeRowKey(item.row))) continue;
@@ -356,12 +355,10 @@ export function projectFileTreeMotion<T extends FileTreePath>(
   }
   const result: FileTreeRenderRow<T>[] = [];
   for (const item of rows) {
-    if (item.kind === "editor") {
-      result.push({ item });
-      continue;
-    }
-    const key = treeRowKey(item.row);
-    result.push(projectAnimatedRow(item, ancestorMotion(key, animated)));
+    const key = logicalRowKey(item);
+    // Give a rename input its full height so it can receive focus immediately.
+    result.push(item.kind === "entry" ? projectAnimatedRow(item, ancestorMotion(treeRowKey(item.row), animated)) : { item });
+    if (key === undefined) continue;
     const exits = exitsAfter.get(key);
     if (exits) result.push(...exits);
   }

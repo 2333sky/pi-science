@@ -31,7 +31,7 @@ export type CommitPlan =
 
 /** The rows a surface renders: its own entry rows with exactly one editor row
  *  spliced in, so the position rule lives in one place for both surfaces. */
-export type EditRow<T> = { kind: "entry"; row: T } | { kind: "editor"; indent: number };
+export type EditRow<T> = { kind: "entry"; row: T } | { kind: "editor"; indent: number; replaces?: T };
 
 export function parentDir(path: string): string {
   const index = path.lastIndexOf("/");
@@ -103,7 +103,7 @@ export function projectEditRows<T extends { path: string; depth: number }>(
   if (!draft) return rows.map((row) => ({ kind: "entry", row }));
   const edit = draft.edit;
   if (edit.mode === "rename") {
-    return rows.map((row) => (row.path === edit.path ? { kind: "editor", indent: row.depth } : { kind: "entry", row }));
+    return rows.map((row) => (row.path === edit.path ? { kind: "editor", indent: row.depth, replaces: row } : { kind: "entry", row }));
   }
   if (edit.anchor === null) return [{ kind: "editor", indent: 0 }, ...rows.map((row) => ({ kind: "entry" as const, row }))];
   const projected: EditRow<T>[] = [];

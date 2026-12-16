@@ -9,7 +9,7 @@ interface StickyRow extends FileTreePath {
 }
 
 export function FileTreeSticky<T extends StickyRow>({
-  scroller, rows, ancestors, starts, ends, coarsePointer, onToggle,
+  scroller, rows, ancestors, starts, ends, coarsePointer, dropTarget, onToggle,
 }: {
   scroller: HTMLElement | null;
   rows: readonly (T | undefined)[];
@@ -17,6 +17,7 @@ export function FileTreeSticky<T extends StickyRow>({
   starts: ReadonlyMap<string, number>;
   ends: ReadonlyMap<string, number>;
   coarsePointer: boolean;
+  dropTarget: { path: string; valid: boolean } | null;
   onToggle: (row: T) => void;
 }) {
   const rowHeight = coarsePointer ? 44 : 32;
@@ -71,7 +72,10 @@ export function FileTreeSticky<T extends StickyRow>({
         <div key={row.path} className="overflow-hidden" style={{ height: rowHeight }}>
           <div
             data-file-tree-sticky={row.path}
-            className="pointer-events-auto flex h-full min-w-0 cursor-pointer items-center gap-2 border-b border-border/45 bg-surface-raised pr-2 text-ui-caption text-text hover:bg-[color-mix(in_srgb,var(--surface-raised),var(--text)_6%)]"
+            data-file-drop-path={row.path}
+            data-file-drop-directory="true"
+            data-drop-state={dropTarget?.path === row.path ? dropTarget.valid ? "valid" : "invalid" : undefined}
+            className="data-[drop-state=valid]:bg-accent-soft/55 data-[drop-state=valid]:ring-2 data-[drop-state=valid]:ring-inset data-[drop-state=valid]:ring-accent/60 pointer-events-auto flex h-full min-w-0 cursor-pointer items-center gap-2 border-b border-border/45 bg-surface-raised pr-2 text-ui-caption text-text hover:bg-[color-mix(in_srgb,var(--surface-raised),var(--text)_6%)]"
             style={{ paddingLeft: 8 + row.depth * 14, transform: `translateY(${offset}px)` }}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => onToggle(row)}

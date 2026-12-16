@@ -11,6 +11,11 @@ export function treeRowKey(row: FileTreePath) {
   return row.compactRootPath ?? row.path;
 }
 
+export function logicalRowKey<T extends FileTreePath>(item: EditRow<T>) {
+  const entry = item.kind === "entry" ? item.row : item.replaces;
+  return entry && treeRowKey(entry);
+}
+
 export function isTreeDescendant(path: string, directory: string) {
   return path.startsWith(directory + "/");
 }
@@ -53,6 +58,7 @@ export function projectStickyRows<T extends FileTreePath>(
   const renamedPath = edit?.mode === "rename" ? edit.path : undefined;
   const editorPath = renamedPath ?? (edit?.mode === "create" ? edit.dir : undefined);
   const owner = editorPath ? displayedEntries.find((entry) => entry.path === editorPath) : undefined;
+  const ancestors = new Map(layout.ancestors);
   let editorIndex: number | undefined;
   const entries = rows.map(({ item, exiting }, index) => {
     if (item.kind === "editor") {
@@ -61,7 +67,21 @@ export function projectStickyRows<T extends FileTreePath>(
       if (owner) return { ...owner, path: `${owner.path}/`, isDir: false };
       return undefined;
     }
-    if (exiting) return item.row;
+    if (exiting) {
+      // A shrinking row still occupies a scroll slot. Walk to the closest
+      // visible ancestor with live children, skipping the collapsed folder.
+      let path = parentDir(treeRowKey(item.row));
+      while (path) {
+        const directory = layout.directories.get(path);
+        const bound = layout.bounds.get(path);
+        if (directory && bound && bound.end > bound.start + 1) {
+          ancestors.set(item.row.path, [...(layout.ancestors.get(path) ?? []), directory]);
+          break;
+        }
+        path = parentDir(path);
+      }
+      return item.row;
+    }
     renderedIndices.set(item.row.path, index);
     return item.row;
   });
@@ -74,7 +94,6 @@ export function projectStickyRows<T extends FileTreePath>(
     const endIndex = after ? renderedIndices.get(after.path) ?? editorIndex : rows.length;
     if (endIndex !== undefined) ends.set(path, endIndex);
   }
-  const ancestors = new Map(layout.ancestors);
   if (owner && !renamedPath) {
     ancestors.set(`${owner.path}/`, [...(ancestors.get(owner.path) ?? []), owner]);
   }
