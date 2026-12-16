@@ -6,18 +6,39 @@ const DURATION = 240;
 // Every animated item needs a fresh Virtuoso measurement during the transition.
 export const MAX_ANIMATED_TREE_ROWS = 40;
 
+interface SnapshotRow<T> {
+  row: T;
+  scale: number;
+}
+
 interface Transition<T> {
   id: number;
   progress: number;
   target: 0 | 1;
   waitingForListing: boolean;
-  snapshot: readonly T[];
+  snapshot: readonly SnapshotRow<T>[];
+  scales: readonly number[];
 }
 
 export interface FileTreeRenderRow<T> {
   item: EditRow<T>;
   progress?: string;
+  motion?: { transition: Transition<T>; scale: number };
   exiting?: boolean;
+}
+
+function motionProperty(id: number, scaleIndex: number) {
+  return `--tree-motion-${id}-${scaleIndex}`;
+}
+
+function writeProgress<T>(element: HTMLElement | null, transition: Transition<T>) {
+  transition.scales.forEach((scale, index) => {
+    element?.style.setProperty(motionProperty(transition.id, index), `${transition.progress * scale}fr`);
+  });
+}
+
+function removeProgress<T>(element: HTMLElement | null, transition: Transition<T>) {
+  transition.scales.forEach((_scale, index) => element?.style.removeProperty(motionProperty(transition.id, index)));
 }
 
 export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDivElement | null>, enabled: boolean, identity: object) {
@@ -32,15 +53,15 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     previousTime.current = now;
     let changed = false;
     for (const [path, transition] of transitions.current) {
-      const { target, id } = transition;
+      const { target } = transition;
       if (transition.progress === target && transition.waitingForListing) continue;
       transition.progress = target
         ? Math.min(1, transition.progress + elapsed)
         : Math.max(0, transition.progress - elapsed);
-      root.current?.style.setProperty(`--tree-motion-${id}`, `${transition.progress}fr`);
+      writeProgress(root.current, transition);
       if (transition.progress === target && !transition.waitingForListing) {
         transitions.current.delete(path);
-        root.current?.style.removeProperty(`--tree-motion-${id}`);
+        removeProgress(root.current, transition);
         changed = true;
       }
     }
@@ -52,7 +73,7 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
   const clear = useCallback(() => {
     cancelAnimationFrame(frame.current);
     frame.current = 0;
-    for (const { id } of transitions.current.values()) root.current?.style.removeProperty(`--tree-motion-${id}`);
+    for (const transition of transitions.current.values()) removeProgress(root.current, transition);
     transitions.current.clear();
   }, [root]);
 
@@ -72,34 +93,43 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     const transition = transitions.current.get(path);
     if (!transition) return;
     transitions.current.delete(path);
-    root.current?.style.removeProperty(`--tree-motion-${transition.id}`);
+    removeProgress(root.current, transition);
     setRevision((value) => value + 1);
   };
 
-  const run = (path: string, target: 0 | 1, snapshot: readonly T[] = [], listingReady = false) => {
+  const run = (path: string, target: 0 | 1, snapshot: readonly SnapshotRow<T>[] = [], listingReady = false, takeOver = false) => {
     const existing = transitions.current.get(path);
-    if (!enabled || snapshot.length > MAX_ANIMATED_TREE_ROWS) {
+    if (!enabled) return;
+    for (const [child, transition] of transitions.current) {
+      if (!isTreeDescendant(child, path)) continue;
+      transitions.current.delete(child);
+      removeProgress(root.current, transition);
+    }
+    if (snapshot.length > MAX_ANIMATED_TREE_ROWS) {
       stop(path);
+      setRevision((value) => value + 1);
       return;
     }
     if (!target && !snapshot.length && !existing) return;
-    for (const [child, { id }] of transitions.current) {
-      if (!isTreeDescendant(child, path)) continue;
-      transitions.current.delete(child);
-      root.current?.style.removeProperty(`--tree-motion-${id}`);
-    }
     // A reversed snapshot can reach full height while the request is still pending.
     // Keep it inert at that height and hand it over to the fresh listing in the same render.
     if (listingReady && existing?.progress === 1) {
       stop(path);
       return;
     }
-    const transition = existing ?? { id: nextId.current++, progress: 1 - target, target, snapshot, waitingForListing: false };
-    if (listingReady || (!target && snapshot.length)) transition.snapshot = snapshot;
+    if (existing) removeProgress(root.current, existing);
+    const transition = existing ?? {
+      id: nextId.current++, progress: 1 - target, target, snapshot, scales: [1], waitingForListing: false,
+    };
+    if (takeOver) transition.progress = 1;
+    if (listingReady || (!target && snapshot.length)) {
+      transition.snapshot = snapshot;
+      transition.scales = [...new Set([1, ...snapshot.map(({ scale }) => scale)])];
+    }
     transition.target = target;
     transition.waitingForListing = target === 1 && !listingReady && transition.snapshot.length > 0;
     transitions.current.set(path, transition);
-    root.current?.style.setProperty(`--tree-motion-${transition.id}`, `${transition.progress}fr`);
+    writeProgress(root.current, transition);
     setRevision((value) => value + 1);
     if (!frame.current) {
       previousTime.current = performance.now();
@@ -107,7 +137,27 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     }
   };
 
-  return { enabled, revision, transitions, run, stop, reset };
+  const collapse = (path: string, rows: readonly FileTreeRenderRow<T>[]) => {
+    const existing = transitions.current.get(path);
+    const takeOver = [...transitions.current.keys()].some((child) => isTreeDescendant(child, path));
+    const snapshot = [];
+    for (const { item, motion } of rows) {
+      if (item.kind !== "entry" || !isTreeDescendant(treeRowKey(item.row), path)) continue;
+      // Keep each row at its current fraction of its natural height when the
+      // parent takes over. All rows then shrink together from that height.
+      let scale = motion?.scale ?? 1;
+      if (motion && (takeOver || motion.transition !== existing)) scale *= motion.transition.progress;
+      snapshot.push({ row: item.row, scale });
+      if (snapshot.length > MAX_ANIMATED_TREE_ROWS) break;
+    }
+    run(path, 0, snapshot, false, takeOver);
+  };
+
+  return { enabled, revision, transitions, run, collapse, stop, reset };
+}
+
+function progressStyle<T>(transition: Transition<T>, scale: number) {
+  return `var(${motionProperty(transition.id, transition.scales.indexOf(scale))}, ${transition.target * scale}fr)`;
 }
 
 export function projectFileTreeMotion<T extends FileTreePath>(
@@ -129,21 +179,23 @@ export function projectFileTreeMotion<T extends FileTreePath>(
       continue;
     }
     const key = treeRowKey(item.row);
-    let progress: string | undefined;
+    let ancestor: Transition<T> | undefined;
     for (const [path, transition] of animated) {
-      if (isTreeDescendant(key, path)) {
-        progress = `var(--tree-motion-${transition.id}, ${transition.target}fr)`;
-        break;
-      }
+      if (!isTreeDescendant(key, path)) continue;
+      ancestor = transition;
+      break;
     }
-    result.push({ item, progress });
+    result.push(ancestor
+      ? { item, progress: progressStyle(ancestor, 1), motion: { transition: ancestor, scale: 1 } }
+      : { item });
     const own = animated.get(key);
     if (!own) continue;
-    const nextProgress = `var(--tree-motion-${own.id}, ${own.target}fr)`;
     // During a fast reopen the old listing can grow back while the fresh
     // listing is pending. Live rows take over the same keys on arrival.
-    for (const row of own.snapshot) {
-      if (!liveKeys.has(treeRowKey(row))) result.push({ item: { kind: "entry", row }, progress: nextProgress, exiting: true });
+    for (const { row, scale } of own.snapshot) {
+      if (!liveKeys.has(treeRowKey(row))) {
+        result.push({ item: { kind: "entry", row }, progress: progressStyle(own, scale), motion: { transition: own, scale }, exiting: true });
+      }
     }
   }
   return result;

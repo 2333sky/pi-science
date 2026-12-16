@@ -220,6 +220,58 @@ test("keeps a reversed subtree in place while a fresh listing is pending", async
   expect(await below()).toBe(fullHeight);
 });
 
+for (const childMotion of ["opening", "closing"] as const) {
+  test(`collapsing a parent preserves the height of a child that is ${childMotion}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-light", "exercise nested height transitions in Chromium");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await mockTree(page, {
+      "": [folder("a"), folder("z")],
+      a: [folder("a/b"), { path: "a/other.txt", name: "other.txt", isDir: false, size: 1 }],
+      "a/b": files("a/b", 8),
+    });
+    await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
+    const tree = page.getByRole("tree");
+    const a = row(tree, "a");
+    const b = row(tree, "a/b");
+    const below = () => row(tree, "z").evaluate((element) => element.getBoundingClientRect().top);
+    const snapshots = tree.locator("[inert][aria-hidden='true']");
+    await expect(a).toBeVisible();
+    await page.clock.install({ time: new Date(FIXED_NOW) });
+    await page.clock.pauseAt(new Date(new Date(FIXED_NOW).getTime() + 1000));
+    const closedHeight = await below();
+    await a.dispatchEvent("click");
+    await expect(b).toBeVisible();
+    await page.clock.runFor(256);
+    const parentHeight = await below();
+    await b.dispatchEvent("click");
+    await expect(row(tree, "a/b/sample-0000.txt")).toBeVisible();
+    if (childMotion === "closing") {
+      await page.clock.runFor(256);
+      await b.dispatchEvent("click");
+      await expect(snapshots).toHaveCount(8);
+    }
+    await page.clock.runFor(64);
+    let previous = await below();
+    expect(previous).toBeGreaterThan(parentHeight);
+    expect(previous).toBeLessThan(parentHeight + 8 * 32);
+
+    await a.dispatchEvent("click");
+    await expect(snapshots).toHaveCount(10);
+    await expect(tree.getByRole("treeitem")).toHaveCount(2);
+    expect(await below()).toBeCloseTo(previous, 0);
+    for (let frame = 0; frame < 16; frame += 1) {
+      await page.clock.runFor(16);
+      const top = await below();
+      expect(top).toBeLessThanOrEqual(previous + 0.5);
+      expect(top).toBeGreaterThanOrEqual(closedHeight);
+      previous = top;
+    }
+    await expect(snapshots).toHaveCount(0);
+    await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+    expect(await below()).toBe(closedHeight);
+  });
+}
+
 test("collapsing an offscreen sticky folder restores keyboard focus with a long sibling", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-light", "exercise focus recovery in a real virtual tree");
   await mockTree(page, {

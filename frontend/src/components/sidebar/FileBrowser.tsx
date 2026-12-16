@@ -611,11 +611,8 @@ export function FileBrowser({
     setOpenFolders(nextOpen);
     if (isClosing) {
       pendingFolders.current.delete(dirPath);
-      const directory = displayedEntries.find((entry) => treeRowKey(entry) === dirPath);
-      const bounds = directory && layout.bounds.get(directory.path);
-      if (interactive && bounds && bounds.end - bounds.start - 1 <= MAX_ANIMATED_TREE_ROWS) {
-        motion.run(dirPath, 0, displayedEntries.slice(bounds.start + 1, bounds.end));
-      } else motion.stop(dirPath);
+      if (interactive) motion.collapse(dirPath, rows);
+      else motion.stop(dirPath);
       const edit = draftRef.current?.edit;
       const editPath = edit?.mode === "rename" ? edit.path : edit?.dir;
       const hidesEditor = editPath && (isTreeDescendant(editPath, dirPath) || (edit?.mode === "create" && editPath === dirPath));
