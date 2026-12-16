@@ -957,14 +957,6 @@
   animation: fade-in 150ms ease-out 150ms backwards;
 }
 
-@keyframes tree-row-in {
-  from { opacity: 0; transform: translateY(-2px); }
-  to { opacity: 1; transform: none; }
-}
-.tree-row-enter {
-  animation: tree-row-in 140ms var(--ease-standard) both;
-}
-
 @keyframes msg-enter {
   from { transform: translateY(4px); }
   to { transform: none; }
@@ -1112,4 +1104,23 @@
 }
 @media (pointer: coarse) {
   .turn-footer > div > button, .turn-footer button.h-6 { min-height: 2.5rem; }
+}
+/* Virtuoso requires measurable items, including at the ends of a transition. */
+.file-tree-motion-row {
+  display: grid;
+  min-height: 1px;
+  grid-template-rows: minmax(0, var(--file-tree-row-progress));
+}
+
+.file-tree-guide {
+  opacity: 0;
+  transition: opacity 160ms var(--ease-standard);
+}
+.file-tree-guide[data-active] {
+  opacity: 0.45;
+}
+@media (hover: hover) and (pointer: fine) {
+  .file-tree-scroll[data-mouse-hover] .file-tree-guide {
+    opacity: 0.85;
+  }
 }
