@@ -28,10 +28,16 @@ interface Transition<T> {
   liveHeights?: Map<string, RowHeight>;
 }
 
+interface RowMotion<T> {
+  path: string;
+  transition: Transition<T>;
+  height: RowHeight;
+}
+
 export interface FileTreeRenderRow<T> {
   item: EditRow<T>;
   progress?: string;
-  motion?: { transition: Transition<T>; height: RowHeight };
+  motion?: readonly RowMotion<T>[];
   exiting?: boolean;
 }
 
@@ -41,6 +47,19 @@ function motionProperty(id: number, index: number) {
 
 function heightAt(progress: number, { start, end }: RowHeight) {
   return start + (end - start) * progress;
+}
+
+function rowMotionKey<T>({ transition, height }: RowMotion<T>) {
+  const index = transition.heights.findIndex((candidate) => sameHeight(candidate, height));
+  return `${transition.id}-${index}`;
+}
+
+function combinedMotionProperty<T>(motion: readonly RowMotion<T>[]) {
+  return `--tree-motion-combined-${motion.map(rowMotionKey).join("-")}`;
+}
+
+function effectiveHeight<T>(motion: readonly RowMotion<T>[]) {
+  return motion.reduce((height, step) => height * heightAt(step.transition.progress, step.height), 1);
 }
 
 function writeProgress<T>(element: HTMLElement | null, transition: Transition<T>) {
@@ -59,6 +78,7 @@ function sameHeight(a: RowHeight, b: RowHeight) {
 
 export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDivElement | null>, enabled: boolean, identity: object) {
   const transitions = useRef(new Map<string, Transition<T>>());
+  const composedRows = useRef(new Map<string, readonly RowMotion<T>[]>());
   const nextId = useRef(0);
   const frame = useRef(0);
   const previousTime = useRef(0);
@@ -81,6 +101,11 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
         changed = true;
       }
     }
+    // A row can be opening with both a parent and a child. After both clocks
+    // advance, write their product as an fr value accepted by grid tracks.
+    for (const [property, motion] of composedRows.current) {
+      root.current?.style.setProperty(property, `${effectiveHeight(motion)}fr`);
+    }
     if (changed) setRevision((value) => value + 1);
     const moving = [...transitions.current.values()].some(({ progress, target }) => progress !== target);
     frame.current = moving ? requestAnimationFrame(animate) : 0;
@@ -91,6 +116,8 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     frame.current = 0;
     for (const transition of transitions.current.values()) removeProgress(root.current, transition);
     transitions.current.clear();
+    for (const property of composedRows.current.keys()) root.current?.style.removeProperty(property);
+    composedRows.current.clear();
   }, [root]);
 
   useLayoutEffect(() => {
@@ -168,36 +195,59 @@ export function useFileTreeMotion<T extends FileTreePath>(root: RefObject<HTMLDi
     }
   };
 
+  const syncRows = useCallback((rows: readonly FileTreeRenderRow<T>[]) => {
+    const next = new Map<string, readonly RowMotion<T>[]>();
+    for (const { motion } of rows) {
+      if (motion && motion.length > 1) next.set(combinedMotionProperty(motion), motion);
+    }
+    for (const property of composedRows.current.keys()) {
+      if (!next.has(property)) root.current?.style.removeProperty(property);
+    }
+    for (const [property, motion] of next) {
+      root.current?.style.setProperty(property, `${effectiveHeight(motion)}fr`);
+    }
+    composedRows.current = next;
+  }, [root]);
+
   const collapse = (path: string, rows: readonly FileTreeRenderRow<T>[]) => {
     const existing = transitions.current.get(path);
     const takeOver = Boolean(existing?.liveHeights) || [...transitions.current.keys()].some((child) => isTreeDescendant(child, path));
     const snapshot = [];
-    for (const { item, motion } of rows) {
+    for (const { item, motion, exiting } of rows) {
       if (item.kind !== "entry" || !isTreeDescendant(treeRowKey(item.row), path)) continue;
-      // Keep each row at its current fraction of its natural height when the
-      // parent takes over. All rows then shrink together from that height.
-      const height = motion && (takeOver || motion.transition !== existing)
-        ? { start: 0, end: heightAt(motion.transition.progress, motion.height) }
-        : motion?.height ?? FULL_ROW;
+      const localMotion = motion?.filter((step) => step.path === path || isTreeDescendant(step.path, path)) ?? [];
+      if (exiting && !localMotion.length) continue;
+      // Take over only the factors controlled by this subtree. The snapshot
+      // keeps following any outer animation independently.
+      const height = takeOver
+        ? { start: 0, end: effectiveHeight(localMotion) }
+        : localMotion[0]?.height ?? FULL_ROW;
       snapshot.push({ row: item.row, height });
       if (snapshot.length > MAX_ANIMATED_TREE_ROWS) break;
     }
     run(path, 0, snapshot, false, takeOver);
   };
 
-  return { enabled, revision, transitions, run, collapse, stop, reset };
+  return { enabled, revision, transitions, run, collapse, stop, reset, syncRows };
+}
+
+function ancestorMotion<T>(key: string, transitions: ReadonlyMap<string, Transition<T>>, rowKey = key): RowMotion<T>[] {
+  const motion: RowMotion<T>[] = [];
+  for (const [path, transition] of transitions) {
+    if (!isTreeDescendant(key, path)) continue;
+    motion.push({ path, transition, height: transition.liveHeights?.get(rowKey) ?? FULL_ROW });
+  }
+  return motion;
 }
 
 function projectAnimatedRow<T>(
-  item: EditRow<T>, transition: Transition<T>, height: RowHeight, exiting = false,
+  item: EditRow<T>, motion: readonly RowMotion<T>[], exiting = false,
 ): FileTreeRenderRow<T> {
-  const index = transition.heights.findIndex((candidate) => sameHeight(candidate, height));
-  return {
-    item,
-    progress: `var(${motionProperty(transition.id, index)}, ${heightAt(transition.target, height)}fr)`,
-    motion: { transition, height },
-    exiting,
-  };
+  if (!motion.length) return { item };
+  const step = motion[0]!;
+  const property = motion.length === 1 ? `--tree-motion-${rowMotionKey(step)}` : combinedMotionProperty(motion);
+  const targetHeight = motion.reduce((height, effect) => height * heightAt(effect.transition.target, effect.height), 1);
+  return { item, progress: `var(${property}, ${targetHeight}fr)`, motion, exiting };
 }
 
 export function projectFileTreeMotion<T extends FileTreePath>(
@@ -227,7 +277,8 @@ export function projectFileTreeMotion<T extends FileTreePath>(
       projectedExitKeys.add(key);
       // Keep exits after their nearest surviving predecessor. When the
       // listing arrives, children of a collapsed folder stay below its row.
-      const exit = projectAnimatedRow({ kind: "entry", row }, transition, height, true);
+      const outerMotion = ancestorMotion(folderKey, animated, key);
+      const exit = projectAnimatedRow({ kind: "entry", row }, [...outerMotion, { path: folderKey, transition, height }], true);
       const anchored = exitsAfter.get(anchor);
       if (anchored) anchored.push(exit);
       else exitsAfter.set(anchor, [exit]);
@@ -240,15 +291,7 @@ export function projectFileTreeMotion<T extends FileTreePath>(
       continue;
     }
     const key = treeRowKey(item.row);
-    let ancestor: Transition<T> | undefined;
-    for (const [path, transition] of animated) {
-      if (!isTreeDescendant(key, path)) continue;
-      ancestor = transition;
-      break;
-    }
-    result.push(ancestor
-      ? projectAnimatedRow(item, ancestor, ancestor.liveHeights?.get(key) ?? FULL_ROW)
-      : { item });
+    result.push(projectAnimatedRow(item, ancestorMotion(key, animated)));
     const exits = exitsAfter.get(key);
     if (exits) result.push(...exits);
   }

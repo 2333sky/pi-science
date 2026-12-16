@@ -739,6 +739,8 @@ export function FileBrowser({
     void motion.revision;
     return projectFileTreeMotion(logicalRows, motion.enabled ? motion.transitions.current : new Map(), layout.bounds);
   }, [layout.bounds, logicalRows, motion.enabled, motion.revision, motion.transitions]);
+  const syncMotionRows = motion.syncRows;
+  useLayoutEffect(() => { syncMotionRows(rows); }, [rows, syncMotionRows]);
   const stickyLayout = useMemo(() => projectStickyRows(displayedEntries, rows, layout, draft?.edit),
     [displayedEntries, draft?.edit, layout, rows]);
   // Virtuoso indexes its data (the projected rows, including an inline editor),

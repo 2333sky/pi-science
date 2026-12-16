@@ -220,6 +220,54 @@ test("keeps a reversed subtree in place while a fresh listing is pending", async
   expect(await below()).toBe(fullHeight);
 });
 
+test("expands a child continuously while its parent is still opening", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-light", "measure overlapping height transitions in Chromium");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await mockTree(page, {
+    "": [folder("a"), folder("z")],
+    a: [folder("a/b"), { path: "a/other.txt", name: "other.txt", isDir: false, size: 1 }],
+    "a/b": files("a/b", 8),
+  });
+  await page.goto(workspaceRoute(VISUAL_CWD, "/files"));
+  const tree = page.getByRole("tree");
+  const a = row(tree, "a");
+  const b = row(tree, "a/b");
+  const below = () => row(tree, "z").evaluate((element) => element.getBoundingClientRect().top);
+  await expect(a).toBeVisible();
+  await page.clock.install({ time: new Date(FIXED_NOW) });
+  await page.clock.pauseAt(new Date(new Date(FIXED_NOW).getTime() + 1000));
+
+  const initial = await below();
+  await a.dispatchEvent("click");
+  await expect(b).toBeVisible();
+  await page.clock.runFor(128);
+  await expect(tree.locator(".file-tree-motion-row")).toHaveCount(2);
+
+  const beforeChild = await below();
+  await b.dispatchEvent("click");
+  const firstFile = row(tree, "a/b/sample-0000.txt");
+  await expect(firstFile).toBeAttached();
+  const firstHeight = await firstFile.evaluate((element) =>
+    element.closest("[data-file-tree-row]")!.getBoundingClientRect().height);
+  expect(firstHeight).toBeLessThanOrEqual(1.5);
+  let previous = await below();
+  expect(previous - beforeChild).toBeCloseTo(8, 0);
+
+  for (let frame = 0; frame < 16; frame += 1) {
+    await page.clock.runFor(16);
+    const top = await below();
+    expect(top).toBeGreaterThanOrEqual(previous - 0.5);
+    // A single frame near completion should still advance by only a fraction
+    // of these eight rows, even when the parent animation finishes first.
+    expect(top - previous).toBeLessThan(36);
+    previous = top;
+    if (frame === 7) await expect(tree.locator(".file-tree-motion-row")).toHaveCount(8);
+  }
+
+  await expect(tree.locator(".file-tree-motion-row")).toHaveCount(0);
+  expect(await below()).toBe(initial + 10 * 32);
+});
+
 for (const childMotion of ["opening", "closing"] as const) {
   test(`collapsing a parent preserves the height of a child that is ${childMotion}`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-light", "exercise nested height transitions in Chromium");
