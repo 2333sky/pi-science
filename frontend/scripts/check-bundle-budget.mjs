@@ -15,7 +15,7 @@ for (const file of files) {
 // Mol* is intentionally large and Rolldown can split its lazy graph at several
 // internal module boundaries. These chunks must remain molecule-only; the
 // initial-graph assertion below guards that boundary.
-const allowedLazyLarge = ["app-", "molecular-surface-", "plugin-spec-", "spec-"];
+const allowedLazyLarge = ["app-", "structure-", "molecular-surface-", "plugin-spec-", "spec-"];
 const failures = entries.filter((entry) => entry.size > budget && !allowedLazyLarge.some((prefix) => entry.file.startsWith(prefix)));
 const html = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
 const initialFiles = [...html.matchAll(/(?:src|href)="\/assets\/([^"]+\.js)"/g)].map((match) => match[1]);
@@ -29,7 +29,7 @@ const initialBudget = Number(process.env.PI_SCIENCE_INITIAL_JS_BUDGET || 1_250_0
 const initialGzipBudget = Number(process.env.PI_SCIENCE_INITIAL_JS_GZIP_BUDGET || 400_000);
 const initialTotal = initial.reduce((total, entry) => total + entry.size, 0);
 const initialGzipTotal = initial.reduce((total, entry) => total + entry.gzipSize, 0);
-const lazyOnly = ["SidebarMainArea-", "FileBrowser-", "InspectorTabs-", "SettingsDialog-", "vendor-echarts", ...allowedLazyLarge, "molstar-", "vendor-three", "vendor-exceljs", "vendor-docx", "vendor-pptx", "vendor-openchemlib", "vendor-progress"];
+const lazyOnly = ["MsaView-", "Workbench-", "vendor-seqloom", "SidebarMainArea-", "FileBrowser-", "InspectorTabs-", "SettingsDialog-", "vendor-echarts", ...allowedLazyLarge, "molstar-", "vendor-three", "vendor-exceljs", "vendor-docx", "vendor-pptx", "vendor-openchemlib", "vendor-progress"];
 const eagerlyLoadedHeavyChunks = initial.filter((entry) => lazyOnly.some((prefix) => entry.file.startsWith(prefix)));
 // The animation runtime is one async chunk by design; a split means something
 // started reaching into its graph from a static import.

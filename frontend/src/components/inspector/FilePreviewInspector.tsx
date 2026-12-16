@@ -14,7 +14,7 @@ import {
   writeArtifact,
   type LargeFilePointer,
 } from "@/lib/files";
-import { parseTableFile } from "@/lib/shared";
+
 import { formatNumber } from "@/i18n/format";
 import { CodeViewer } from "@/components/code-viewer/CodeViewer";
 import { MarkdownViewer } from "@/components/markdown-viewer/MarkdownViewer";
@@ -25,22 +25,18 @@ import { WorkspaceImagePreview } from "./WorkspaceImagePreview";
 import { PreviewZoomControls, PreviewZoomItems, clampPreviewScale } from "./PreviewZoomControls";
 import { ProvenancePanel } from "./ProvenancePanel";
 import { ArtifactDiffPanel } from "./ArtifactDiffPanel";
-import { getLoadedTablePreview, LazyTablePreview, preloadTablePreview } from "./table-preview-loader";
-const TableChart = lazy(() => import("./TableChart").then((module) => ({ default: module.TableChart })));
-import { canChart } from "@/lib/shared";
+import { preloadTablePreview } from "./table-preview-loader";
 const DocxView = lazy(() => import("./OfficePreview").then((module) => ({ default: module.DocxView })));
 const PptxView = lazy(() => import("./OfficePreview").then((module) => ({ default: module.PptxView })));
 const XlsxView = lazy(() => import("./OfficePreview").then((module) => ({ default: module.XlsxView })));
-const MoleculeView = lazy(() => import("./MoleculeView").then((module) => ({ default: module.MoleculeView })));
-const MeshView = lazy(() => import("./MeshView").then((module) => ({ default: module.MeshView })));
-const GenomeView = lazy(() => import("./GenomeView").then((module) => ({ default: module.GenomeView })));
-const FitsView = lazy(() => import("./FitsView").then((module) => ({ default: module.FitsView })));
-const DosView = lazy(() => import("./DosView").then((module) => ({ default: module.DosView })));
-const BandView = lazy(() => import("./BandView").then((module) => ({ default: module.BandView })));
-const QCodeView = lazy(() => import("./QCodeView").then((module) => ({ default: module.QCodeView })));
-const AnomalyMapView = lazy(() => import("./AnomalyMapView").then((module) => ({ default: module.AnomalyMapView })));
-const PhaseView = lazy(() => import("./PhaseView").then((module) => ({ default: module.PhaseView })));
 import { cn, useScrollMemory } from "@/lib/ui";
+import {ToggleBtn} from "./ToggleBtn";
+import {ViewerHost} from "./science/ViewerHost";
+import {readBytes} from "./science/data";
+import {useUiStore} from "@/lib/ui/store";
+import {isScienceKind, scienceKind} from "@pi-science/contracts/viewers";
+import {PanelsTopLeft} from "lucide-react";
+
 import { previewPolicy } from "@/lib/artifacts/preview-policy";
 import { isSelectAllShortcut, selectAllWithin } from "@/lib/ui/select-all-within";
 import { revealWorkspaceFile } from "@/lib/files";
@@ -139,6 +135,7 @@ export function FilePreviewInspector({
 
   // A preview capability change can swap renderers without changing the file.
   useLayoutEffect(() => {
+
     setTextScale(1);
     setEditing(false);
     editRef.current = null;
@@ -157,6 +154,7 @@ export function FilePreviewInspector({
   }, [kind, data.content]);
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     const readRevision = textWriteRevision.current;
     setLoadError(null);
@@ -195,7 +193,10 @@ export function FilePreviewInspector({
             setLoadError(t("filePreview.fileUnavailable"));
           }
         }
-        if (needsBytes) {
+        if(needsBytes&&scienceKind(data.filename)){
+          const buffer=await readBytes(previewUrl(data.path,data.root,cwd,data.sha256),controller.signal);
+          if(!cancelled)setBytes(buffer);
+        }else if (needsBytes) {
           const f = await readArtifact(data.path, data.root, cwd, undefined, data.sha256);
           if (cancelled) return;
           if (f && f.encoding === "base64") setBytes(base64ToBytes(f.data));
@@ -210,6 +211,7 @@ export function FilePreviewInspector({
       }
     })();
     return () => {
+      controller.abort();
       cancelled = true;
     };
     // `t` intentionally excluded: this effect loads a file, not a UI label; a
@@ -345,6 +347,8 @@ export function FilePreviewInspector({
       <FileToolbar className={!compactHeader ? "min-h-12" : undefined}>
         {showTitle && <span className="min-w-0 truncate text-sm font-medium text-text">{data.filename}</span>}
         {!compactHeader && versionLabel && <span className="min-w-0 truncate text-ui-caption text-muted">{versionLabel}</span>}
+        {browsing && (!data.root||data.root==="workspace") && (scienceKind(data.filename)||/\.(fa|faa|fna|fasta)$/i.test(data.filename)) &&
+          <button type="button" className="preview-action preview-touch-control" title={t("science.add")} aria-label={t("science.add")} onClick={()=>useUiStore.getState().openInspector({variant:"workbench",cwd,path:data.path,sha256:data.sha256,title:t("science.title"),token:crypto.randomUUID()})}><PanelsTopLeft size={16}/></button>}
         {browsing && canToggle && (narrow ? (
           <DropdownMenu menuWidth={144} renderTrigger={(props) => (
             <button {...props} className="preview-action preview-touch-control px-2" type="button">
@@ -525,88 +529,8 @@ function Body({
     if (kind === "xlsx") return <XlsxView bytes={bytes} scrollKey={`office:${path}`} />;
     return <PptxView bytes={bytes} scrollKey={`office:${path}`} />;
   }
-  if (kind === "mesh") {
-    return bytes !== null ? (
-      <Suspense fallback={<div className="p-4 text-sm text-muted">{t("filePreview.loading3dViewer")}</div>}>
-        <MeshView filename={filename} bytes={bytes} />
-      </Suspense>
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "fits") {
-    return bytes !== null ? (
-      <FitsView filename={filename} bytes={bytes} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "dos") {
-    return bytes !== null ? (
-      <DosView filename={filename} bytes={bytes} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "bands") {
-    return bytes !== null ? (
-      <BandView filename={filename} bytes={bytes} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "qcode") {
-    return text !== null ? (
-      <QCodeView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "anomaly") {
-    return text !== null ? (
-      <AnomalyMapView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "phase") {
-    return text !== null ? (
-      <PhaseView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "molecule") {
-    if (showCode) {
-      return text !== null ? (
-        <div>
-          <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0" />
-        </div>
-      ) : (
-        <Note text={t("filePreview.openInDesktop")} />
-      );
-    }
-    return text !== null ? (
-      <MoleculeView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "genome") {
-    if (showCode) {
-      return text !== null ? (
-        <div>
-          <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0" />
-        </div>
-      ) : (
-        <Note text={t("filePreview.openInDesktop")} />
-      );
-    }
-    return text !== null ? (
-      <GenomeView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
+  if(!showCode&&isScienceKind(kind)){
+    return <ViewerHost key={url??path} kind={kind} filename={filename} url={url??undefined} text={text} bytes={bytes}/>
   }
   if (kind === "markdown") {
     if (showCode) {
@@ -722,13 +646,6 @@ function Body({
       <Note text={t("filePreview.loading")} />
     );
   }
-  if (kind === "table") {
-    return text !== null ? (
-      <TableView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
   return text !== null ? (
     <div>
       <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0 bg-transparent" />
@@ -771,45 +688,6 @@ function MarkdownPreviewNotice({
           {loading ? t("filePreview.loadingFullMarkdown") : t("filePreview.loadFullMarkdown")}
         </button>
       )}
-    </div>
-  );
-}
-
-/** Tabular file preview with a Table ↔ Chart toggle. The Chart tab appears only
- *  when the data has a numeric column to plot (P1-5 native chart surface). */
-function TableView({ filename, text }: { filename: string; text: string }) {
-  const { t } = useTranslation();
-  const table = useMemo(() => parseTableFile(filename, text), [filename, text]);
-  const [view, setView] = useState<"table" | "chart">("table");
-  const chartable = canChart(table);
-  // Lock the component reference for this TableView instance inside a stable
-  // `<Suspense>` tree: preloaded opens render synchronously without hitting
-  // React 19's 300ms fallback throttle, while a cold open that started via
-  // LazyTablePreview never swaps component types or remounts on parent updates.
-  const [TablePreviewComponent] = useState(() => getLoadedTablePreview() ?? LazyTablePreview);
-  return (
-    <div className="flex h-full flex-col">
-      {chartable && (
-        <div className="flex items-center gap-1 border-b border-border px-3 py-1.5">
-          {/* eslint-disable-next-line i18next/no-literal-string -- "table" is an internal view id, not display text (the visible label is t("filePreview.tableView.table")) */}
-          <ToggleBtn active={view === "table"} onClick={() => setView("table")}>
-            {t("filePreview.tableView.table")}
-          </ToggleBtn>
-          {/* eslint-disable-next-line i18next/no-literal-string -- "chart" is an internal view id, not display text (the visible label is t("filePreview.tableView.chart")) */}
-          <ToggleBtn active={view === "chart"} onClick={() => setView("chart")}>
-            {t("filePreview.tableView.chart")}
-          </ToggleBtn>
-        </div>
-      )}
-      <div data-testid="table-preview-scroller" className="min-h-0 flex-1 overflow-auto">
-        {view === "chart" && chartable ? (
-          <TableChart table={table} />
-        ) : (
-          <Suspense fallback={null}>
-            <TablePreviewComponent table={table} />
-          </Suspense>
-        )}
-      </div>
     </div>
   );
 }
@@ -956,29 +834,5 @@ function LargeFilePointerPanel({ p }: { p: LargeFilePointer }) {
       )}
       {p.note && <div className="mt-2 text-[11.5px] italic text-muted">{p.note}</div>}
     </div>
-  );
-}
-
-function ToggleBtn({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "flex items-center gap-1 rounded px-2 py-1 text-xs",
-        active ? "bg-surface text-text shadow-sm" : "text-muted hover:text-text",
-      )}
-    >
-      {children}
-    </button>
   );
 }

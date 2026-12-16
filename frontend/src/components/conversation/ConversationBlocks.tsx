@@ -20,6 +20,18 @@ import { buildTurnPresentations, turnBlockIds, type TurnPresentation } from "../
 import { AgentActivity } from "./AgentActivity";
 import { isLiveLifecycle } from "../../lib/conversation/turn-presentation";
 
+function WorkbenchCard({cwd,input,output}:{cwd:string;input?:Record<string,unknown>;output?:string}){
+ const {t}=useTranslation();
+ let id:unknown;
+ try{id=JSON.parse(output??"").id}catch{return null}
+ if(typeof id!=="string"||!/^([0-9a-f]{8}-)([0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))return null;
+ const boardId=id;
+ const title=typeof input?.title==="string"?input.title:t("science.title");
+ return <button type="button" className="my-2 flex items-center justify-between gap-2 rounded border border-border p-3 text-sm" onClick={()=>useUiStore.getState().openInspector({variant:"workbench",boardId,cwd,title:t("science.title"),token:crypto.randomUUID()})}>
+ <span className="truncate">{title}</span><span>{t("science.latest")}</span>
+ </button>
+}
+
 export function renderTurn(turn: TurnPresentation, codeRunner: CodeRunner, actionTextByBlock?: Map<string, string>) {
   const actionText = turn.finalAgent ? actionTextByBlock?.get(turn.finalAgent.id) : undefined;
   return <ConversationTurn key={turn.id} turn={turn} codeRunner={codeRunner} actionText={actionText} />;
@@ -63,6 +75,9 @@ const ConversationTurn = memo(function ConversationTurn({ turn, codeRunner, acti
         probeText={turn.finalAgent ? text : ""} actionText={visibleAgent?.partial ? undefined : actionText}
         timestamp={visibleAgent?.timestamp}
         quote={visibleAgent && text ? { blockId: visibleAgent.id, role: "agent", ...scope, messageText: text } : undefined} />
+      {turn.activityBlocks.map(block=>block.kind==="tool"&&block.status==="done"&&(block.tool==="workbench_create"||block.tool==="workbench_patch")&&codeRunner.cwd
+        ?<WorkbenchCard key={block.id} cwd={codeRunner.cwd} input={block.input} output={block.output}/>:null)}
+
     </div>
   );
 });

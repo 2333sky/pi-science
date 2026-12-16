@@ -59,6 +59,16 @@ const migrationFiles = [
     name: "0011_proactive_memory.sql",
     url: new URL("./migrations/0011_proactive_memory.sql", import.meta.url),
   },
+  {
+    version: 12,
+    name: "0012_workbenches.sql",
+    url: new URL("./migrations/0012_workbenches.sql", import.meta.url),
+  },
+  {
+    version: 13,
+    name: "0013_workbench_inputs.sql",
+    url: new URL("./migrations/0013_workbench_inputs.sql", import.meta.url),
+  },
 ] as const;
 
 export async function loadMigrations(): Promise<Migration[]> {

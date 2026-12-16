@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { IconButton } from "../ui/Icon";
 import { FileToolbar } from "./PreviewFrame";
+
 import type { Inspector } from "../../types/thread";
 import { FilePreviewInspector } from "./FilePreviewInspector";
 import { ArtifactInspector } from "./ArtifactInspector";
@@ -12,6 +13,8 @@ const NotebookEditor = lazy(() => import("../notebook/NotebookEditor").then((mod
 import { useRuntimeStore } from "../../lib/agent-runtime";
 import { useUiStore } from "@/lib/ui";
 import { useLightweightPreview } from "./use-lightweight-preview";
+
+const Workbench=lazy(()=>import("./science/Workbench"));
 
 /** Right pane. Renders the correct inspector variant. */
 export function InspectorShell({
@@ -24,6 +27,7 @@ export function InspectorShell({
   sessionId,
   compactHeader = false,
   focused = false,
+  visible = true,
 }: {
   inspector: Inspector;
   tabId?: string;
@@ -34,6 +38,7 @@ export function InspectorShell({
   sessionId?: string;
   compactHeader?: boolean;
   focused?: boolean;
+  visible?: boolean;
 }) {
   const { t } = useTranslation();
   const lightweight = useLightweightPreview();
@@ -47,6 +52,7 @@ export function InspectorShell({
 
   return (
     <div className="h-full bg-surface" data-variant={inspector.variant}>
+      {inspector.variant==="workbench"&&<Suspense fallback={null}><Workbench visible={visible} tabId={tabId} data={inspector} controls={controls}/></Suspense>}
       {inspector.variant === "file" && (
         <FilePreviewInspector
           data={inspector}
@@ -101,7 +107,8 @@ export function InspectorShell({
         />
       )}
       </Suspense>
-      {!["file", "artifact", "pdf", "notebook", "notebook-file", "notebook-panel"].includes(inspector.variant) && (
+      {!["workbench", "file", "artifact", "pdf", "notebook", "notebook-file", "notebook-panel"].includes(inspector.variant) && (
+
         <div className="flex items-center justify-center h-full text-muted text-sm">
           Unknown inspector type: {inspector.variant}
         </div>

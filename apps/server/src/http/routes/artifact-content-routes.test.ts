@@ -48,7 +48,11 @@ describe("immutable artifact content", () => {
       url: `/api/artifacts/content/${firstArtifact.sha256}?cwd=${encodeURIComponent(cwd)}&path=result.txt&maxBytes=8192`,
     });
     expect(oldRead.statusCode).toBe(200);
-    expect(oldRead.json()).toMatchObject({ path: "result.txt", data: "version-one", encoding: "utf8" });
+    expect(oldRead.json()).toMatchObject({
+      path: "result.txt",
+      data: "version-one",
+      encoding: "utf8",
+    });
 
     const oldServe = await app.inject({
       method: "GET",
@@ -56,6 +60,16 @@ describe("immutable artifact content", () => {
     });
     expect(oldServe.statusCode).toBe(200);
     expect(oldServe.body).toBe("version-one");
+    await writeFile(
+      join(cwd, ".pi-science", "artifact-content", firstArtifact.sha256),
+      "version-bad",
+    );
+    const tampered = await app.inject({
+      method: "GET",
+      headers: { range: "bytes=0-2" },
+      url: `/api/artifacts/content/${firstArtifact.sha256}/serve?cwd=${encodeURIComponent(cwd)}&path=result.txt`,
+    });
+    expect(tampered.statusCode).toBeGreaterThanOrEqual(400);
   });
 
   it("rejects request-controlled hashes and paths before filesystem access", async () => {
@@ -87,6 +101,8 @@ describe("immutable artifact content", () => {
       url: `/api/artifacts/content/${sha256}?cwd=${encodeURIComponent(cwd)}&path=..%2Fresult.txt`,
     });
     expect(traversal.statusCode).toBe(404);
-    expect(traversal.json()).toMatchObject({ error: "Artifact path is not available for automatic preview" });
+    expect(traversal.json()).toMatchObject({
+      error: "Artifact path is not available for automatic preview",
+    });
   });
 });

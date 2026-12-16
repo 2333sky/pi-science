@@ -14,6 +14,7 @@ export const routeBoundaries: readonly RouteBoundary[] = [
   { prefix: "/api/notebooks", owner: "node-control-plane", availability: "native" },
   { prefix: "/api/composer", owner: "node-control-plane", availability: "native" },
   { prefix: "/api/sessions", owner: "node-control-plane", availability: "native" },
+  { prefix: "/api/workbenches", owner: "node-control-plane", availability: "native" },
   { prefix: "/api/files", owner: "node-control-plane", availability: "native" },
   { prefix: "/api/provenance", owner: "node-control-plane", availability: "native" },
   { prefix: "/api/compute", owner: "node-control-plane", availability: "native" },

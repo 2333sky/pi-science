@@ -1,0 +1,29 @@
+# Scientific workbench
+
+Open a scientific file and choose **Add to workbench** in the preview toolbar or the file tree context menu. The inspector keeps one workbench tab per project. Use **Workbenches** to reopen a saved board or start a new one. **Save & pin** stores the current layout and file references. A chat card opens the latest revision.
+
+## Link a table, an alignment and a structure
+
+1. Add an alignment. SeqLoom uses the first row as the reference. Use the workbench explicitly for aligned FASTA files with a generic FASTA extension.
+2. Add a CSV or TSV file. Enter the name of the column containing positive, one-based reference positions. Press Enter. The table links only rows included in the preview. Enter the reference sequence SHA-256 from the table’s provenance. This manually confirms the relationship for the exact table bytes and column. The app cannot infer biological provenance. When the file contents change, confirm the reference again. Agents must provide both `tableSha256` and `anchorSha256`. Without the binding, the table stays unlinked. A selection highlights every preview row at the same position.
+3. Add a structure and supply an existing mapping JSON path. The map must use schema version 1, adapter ID `bio.pdb-to-ref@1` and anchor space `bio.seq.ref@1`. Each entry associates a reference position with the author chain, author sequence number and insertion code. The structure file SHA-256 and SeqLoom reference sequence SHA-256 are different identities. A mismatch pauses mapping and clears the previous selection. Identical mapping records count once. A conflicting assignment in either direction is ambiguous.
+4. Click a residue, a table row or an alignment column. An insertion that has no visible alignment column is reported as unmapped. Changing the reference in SeqLoom invalidates the binding. A local selection without a unique reference position clears earlier highlights in the other panels. If only a receiving panel cannot map a valid position, the other panels keep their selection.
+5. Optionally add a local CCP4, MRC or MAP density file to a structure panel. Mol* displays the map at a relative isovalue of 1.5. The two inputs must already use the same coordinate frame.
+
+Use **Preview layout → Focus file** for more space. Esc returns to the split view. Drag a divider or focus it and use the arrow keys. Double-click resets the split. A board holds up to eight panels. Two-panel layouts paginate by two, main layouts by three, and the grid and automatic layout by four. Narrow views with more than two panels show tabs. Three 3D panels can be active at once. Visible panels take priority when changing pages. Use **Resume interaction** to choose among four visible 3D panels.
+
+## Storage and limitations
+
+Interactive saves compare the SHA-256 of each downloaded source, density and mapping with the file on disk. Open unvisited panels before saving. A changed input requires a reload. A revision conflict lets you copy the draft with the original board’s authorized snapshots. The draft can reload its authorized inputs using the original revision before the copy is saved. Deleting that board removes its snapshot permissions. The browser checks for newer revisions on focus and every 15 seconds while visible.
+
+Downloads run two at a time with a 60-second deadline. The limits are 128 MiB for alignments, 96 MiB for density, 16 MiB for mappings, 32 MiB for text and 64 MiB for other binary files. Density grids also have a 256³ voxel limit. Interactive saves reject files within the snapshot size range that exceed the preview limit and have no observed digest. Switching inspector tabs or hiding the page also hides the workbench. Hidden panels release viewers after 30 seconds, or immediately when their loaded inputs exceed 8 MiB. Returning to an evicted panel reloads the viewer and can reset local camera or filter settings. These limits bound input size. Parsed data and GPU allocations require additional memory.
+
+The server pins each workspace file up to and including 200 MiB in the project artifact content store. Private snapshots require a matching project, board, path and digest. Larger files stay live. Live inputs are checked for changes on focus and every 10 seconds. Selection and camera events stay in the browser. The SQLite tables hold the latest specification and request receipts. Only snapshot permissions are retained by revision. Earlier layout configurations cannot be reopened.
+
+The current board supports one reference group. Explicit table column names and verified mapping files are required. The agent accepts a published mapping by path and SHA-256. In a two-file panel the second file has role `density`. Agent patches support rename, layout change, add, replace, remove and swap. Restricted child sessions receive no workbench tools.
+
+## Dependency and verification
+
+The MIT-licensed package in `frontend/vendor/seqloom-0.1.0.tgz` has SHA-256 `4e22cdc2c9fed11b4fe1051577975a65647726dec319765bd0fcc9686a83c915`. Keep its packaged license when updating it. Vite loads the viewer and worker separately. The full host exceeds the original 35 KiB compressed size target.
+
+Run `pnpm build`, then `pnpm --dir frontend exec playwright test science.spec.ts --config playwright.visual.config.ts --project=desktop-light`. The test uses the production UI with local fixture responses and measures time to the next browser frame after selection. It does not measure GPU presentation. Run `pnpm --dir apps/server exec vitest run workbench-routes` to verify the real SQLite and file routes.

@@ -84,6 +84,8 @@ export function applyLifecycleEvent(event: PiScienceEvent, state: RuntimeState):
     bumpTurnStateGeneration();
     runtimeStore.setState({ working: false, turnLifecycle: "failed", status: "error", pendingInteraction: null, pendingInteractionQueue: [], pendingQuestionnaire: null });
     disarmTurnWatchdog();
+  } else if(event.type==="workbench.synced"&&event.sessionId===state.activeSessionId){
+    window.dispatchEvent(new CustomEvent("workbench.synced",{detail:{cwd:state.cwd,id:event.workbenchId,revision:event.revision}}))
   } else if (event.type === "session.stats") {
     bumpPresentationMetadataGeneration();
     const stats = event.stats as SessionStats | undefined;
