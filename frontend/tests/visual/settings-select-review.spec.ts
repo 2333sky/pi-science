@@ -18,7 +18,7 @@ async function expectMenuGeometry(page: Page, trigger: Locator, menu: Locator) {
   }).toPass({ timeout: 5000 });
 }
 
-test("settings select menus align with their triggers and dismiss one another", async ({ page }, info) => {
+test("settings selects align with their triggers and dismiss by click or Escape", async ({ page }, info) => {
   test.skip(!["desktop-light", "desktop-dark", "mobile"].includes(info.project.name));
   await page.goto("/settings");
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -26,12 +26,19 @@ test("settings select menus align with their triggers and dismiss one another", 
   await general.click();
   const language = dialog.getByRole("button", { name: /^Language: / });
   const layout = dialog.getByRole("button", { name: /^File tree position: / });
+  const isMobile = info.project.name === "mobile";
+  await expect(language).toHaveCSS("border-top-width", "0px");
+  await expect(language.locator("span").first()).toHaveCSS("text-align", isMobile ? "left" : "end");
   await language.click();
   const languageMenu = page.getByRole("menu", { name: "Language", exact: true });
   await expect(languageMenu).toBeVisible();
+  await expect(languageMenu.locator("xpath=ancestor-or-self::*[@popover][1]")).toHaveCSS("border-top-width", "0px");
+  await expect(languageMenu.getByText("English", { exact: true })).toHaveCSS("text-align", isMobile ? "start" : "end");
   await expectMenuGeometry(page, language, languageMenu);
-  await layout.click();
+  await page.screenshot({ path: info.outputPath("settings-language-menu.png"), animations: "disabled" });
+  await dialog.getByRole("heading", { level: 1 }).click();
   await expect(languageMenu).not.toBeVisible();
+  await layout.click();
   const layoutMenu = page.getByRole("menu", { name: "File tree position", exact: true });
   await expect(layoutMenu).toBeVisible();
   await expectMenuGeometry(page, layout, layoutMenu);
@@ -48,6 +55,13 @@ test("field and compact selects keep their menu aligned and within the viewport"
   await page.goto("/settings");
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
   await dialog.getByRole("tab", { name: "Network access rules", exact: true }).click();
+  await expect(dialog.getByText(/Block rules take precedence/)).toBeVisible();
+  const details = dialog.getByText("Address and tunnel rules", { exact: true });
+  const ports = dialog.getByText(/HTTP defaults to 80 and HTTPS to 443/);
+  await expect(ports).toBeHidden();
+  await details.press("Enter");
+  await expect(ports).toBeVisible();
+  await details.press("Enter");
   const field = dialog.getByRole("button", { name: /^Applies to: / });
   await field.click();
   const menu = page.getByRole("menu", { name: "Applies to", exact: true });
@@ -90,6 +104,7 @@ test("searchable model menu expands and wraps long model names", async ({ page }
   await dialog.getByRole("tab", { name: "Agent behavior", exact: true }).click();
   const trigger = dialog.getByRole("button", { name: /^Default model: / });
   await expect(trigger).toBeEnabled();
+  await expect(trigger.locator("span").first()).toHaveCSS("text-align", "left");
   await trigger.click();
   const menu = page.getByRole("menu", { name: "Default model", exact: true });
   await expect(menu).toBeVisible();
@@ -100,6 +115,7 @@ test("searchable model menu expands and wraps long model names", async ({ page }
   const option = menu.getByRole("menuitemradio", { name: longLabel });
   await expect(option).toBeVisible();
   const label = option.getByText(longLabel, { exact: true });
+  await expect(label).toHaveCSS("text-align", "start");
   expect(await label.evaluate((element) => {
     const style = getComputedStyle(element);
     return element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().height > parseFloat(style.lineHeight) * 1.5;

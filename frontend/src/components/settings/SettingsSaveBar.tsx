@@ -9,10 +9,14 @@ export function SettingsSaveBar({ dirty, busy, saved, failed, onDiscard, onRetry
   onRetry?: () => void;
 }) {
   const { t } = useTranslation();
-  const status = busy ? "common.saving" : failed ? "settings.consistency.saveFailed" : dirty ? "settings.redesign.unsaved" : saved ? "settings.redesign.saved" : "memory.noChanges";
-  return <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center justify-end gap-3 border-t border-faint bg-surface-raised/95 py-3 backdrop-blur-sm">
-    <p role="status" className="mr-auto text-ui-caption text-muted">{t(status)}</p>
-    {dirty && !busy && <button type="button" onClick={onDiscard} className="min-h-10 rounded-input px-3 text-ui-label text-muted hover:bg-surface-hover">{t("common.discard")}</button>}
-    {dirty && failed && !busy && onRetry && <button type="button" onClick={onRetry} className="min-h-10 rounded-input px-3 text-ui-label text-link">{t("common.retry")}</button>}
-  </div>;
+  const status = busy ? "common.saving" : failed ? "settings.consistency.saveFailed" : dirty ? "settings.redesign.unsaved" : saved ? "settings.redesign.saved" : null;
+  return (
+    <div className={status ? "mt-3 flex flex-wrap items-center justify-between gap-2 text-xs" : undefined}>
+      <p role="status" className={failed ? "text-error-text" : "text-muted"}>{status && t(status)}</p>
+      {dirty && !busy && <div className="ml-auto flex flex-wrap gap-2">
+        <button type="button" onClick={onDiscard} className="settings-control rounded-input px-3 text-sm text-muted hover:bg-surface-hover">{t("common.discard")}</button>
+        {failed && onRetry && <button type="button" onClick={onRetry} className="settings-control rounded-input px-3 text-sm text-link hover:bg-surface-hover">{t("common.retry")}</button>}
+      </div>}
+    </div>
+  );
 }

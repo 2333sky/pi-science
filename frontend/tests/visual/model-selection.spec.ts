@@ -45,7 +45,8 @@ test("Settings defaults and Composer session selection remain independent", asyn
   await model.click();
   await page.getByRole("menuitemradio", { name: "DeepSeek Reasoner", exact: true }).click();
   await expect.poll(() => defaultWrites).toBe(1);
-  await expect(dialog.getByText("Default model saved", { exact: true })).toBeVisible();
+  await expect(model).toHaveAccessibleName("Default model: DeepSeek Reasoner");
+  await expect(model).toBeEnabled();
   expect(session).toEqual({ model: "deepseek/deepseek-chat", thinking: "off" });
   await dialog.screenshot({ path: testInfo.outputPath("model-selection-default.png"), animations: "disabled" });
   await page.goto(workspaceRoute(VISUAL_CWD, `/session/${VISUAL_SESSION}`));

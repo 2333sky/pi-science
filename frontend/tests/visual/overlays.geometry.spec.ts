@@ -121,8 +121,8 @@ test("@accessibility settings select surfaces sit beside their trigger and fit t
   expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(surfaceBox.y + surfaceBox.height + 1);
 });
 
-test("@accessibility a trigger near the bottom flips the menu above it at 1024x620", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 620 });
+test("@accessibility a trigger near the bottom flips the menu above it at 1024x420", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 420 });
   const dialog = await openSettingsGeneral(page);
   const panel = dialog.getByRole("tabpanel");
   await panel.evaluate((element) => { element.scrollTop = element.scrollHeight; });
@@ -139,7 +139,7 @@ test("@accessibility a trigger near the bottom flips the menu above it at 1024x6
   expect(triggerBox.y - (surfaceBox.y + surfaceBox.height)).toBeGreaterThanOrEqual(3);
   expect(triggerBox.y - (surfaceBox.y + surfaceBox.height)).toBeLessThanOrEqual(5);
   expect(surfaceBox.y).toBeGreaterThanOrEqual(8);
-  expect(surfaceBox.y + surfaceBox.height).toBeLessThanOrEqual(620 - 8);
+  expect(surfaceBox.y + surfaceBox.height).toBeLessThanOrEqual(420 - 8);
 });
 
 test("@accessibility composer model menu and its submenu keep Astryx 4px offsets", async ({ page }) => {

@@ -19,7 +19,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Ref } from "react";
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 
 const { virtuosoProps } = vi.hoisted(() => ({ virtuosoProps: [] as Array<Record<string, unknown>> }));
@@ -58,6 +58,8 @@ vi.mock("./RunsPage", () => ({
   RunsPage: () => <div>Execution ledger</div>,
 }));
 
+import { ProjectsLayout } from "../layout/ProjectsLayout";
+import { FilesPage } from "./FilesPage";
 import { LiveSessionPage } from "./LiveSessionPage";
 import { WorkspaceProvider } from "../../lib/workspace";
 import { FeedbackContext } from "../../components/feedback/feedback-context";
@@ -326,6 +328,73 @@ afterEach(() => {
 });
 
 
+it.each(["", "/new"])("keeps one blank draft across Files and history for /workspace/proj%s", async (suffix) => {
+  const root = `/workspace/${CWD}`;
+  const search = "?focus=methods&tag=one&tag=two";
+  const source = `${root}${suffix}`;
+  useRuntimeStore.setState({ sessions: [], sessionsLoaded: true, activeSessionId: null, loadSessions: vi.fn(async () => []) });
+  let completeUpload!: (response: Response) => void;
+  const upload = new Promise<Response>((resolve) => { completeUpload = resolve; });
+  overrides = [(url) => url.startsWith("/api/files/upload") ? upload : null];
+  const router = createMemoryRouter([{
+    path: "/workspace/:cwd",
+    element: <WorkspaceProvider><ProjectsLayout /></WorkspaceProvider>,
+    children: [
+      { index: true, element: <LiveSessionPage /> },
+      { path: "new", element: <LiveSessionPage /> },
+      { path: "files", element: <FilesPage /> },
+    ],
+  }], { initialEntries: [source + search] });
+  render(<QueryClientProvider client={queryClient}>
+    <FeedbackContext.Provider value={{ toast: vi.fn(), confirm: async () => true }}>
+      <RouterProvider router={router} />
+    </FeedbackContext.Provider>
+  </QueryClientProvider>);
+
+  const key = blankComposerDraftKey(CWD, router.state.location.key);
+  fireEvent.change(textarea(), { target: { value: "Draft from the original history entry" } });
+  act(() => useUiStore.getState().addWorkspaceReference({
+    cwd: CWD, conversationKey: key, path: "data/source.csv", name: "source.csv", isDir: false,
+  }));
+  const file = new File(["data"], "attachment.txt");
+  fireEvent.change(document.querySelector("input[type='file']")!, { target: { files: [file] } });
+  expect(useRuntimeStore.getState().composerDrafts[key]?.uploads).toHaveLength(1);
+
+  await act(async () => { await router.navigate(`${root}/files?type=notebook`); });
+  const back = screen.getByRole("link", { name: "Back to research" });
+  expect(back).toHaveAttribute("href", source + search);
+  fireEvent.click(back);
+  expect(router.state.location.key).not.toBe("default");
+  expect(textarea()).toHaveValue("Draft from the original history entry");
+  expect(useRuntimeStore.getState().composerDrafts[key]?.uploads).toHaveLength(1);
+
+  await act(async () => { await router.navigate(-1); await router.navigate(-1); });
+  expect(router.state.location.key).toBe("default");
+  await act(async () => { completeUpload(jsonResponse({ ok: true })); });
+  expect(textarea()).toHaveValue("Draft from the original history entry");
+  expect(useRuntimeStore.getState().composerDrafts[key]?.files).toEqual([file]);
+  expect(useUiStore.getState().workspaceReferences[0]?.conversationKey).toBe(key);
+
+  await act(async () => { await router.navigate(1); await router.navigate(1); });
+  expect(router.state.location.search).toBe(search);
+  expect(textarea()).toHaveValue("Draft from the original history entry");
+  expect(useRuntimeStore.getState().composerDrafts[key]?.files).toEqual([file]);
+
+  await waitFor(() => expect(sendButton()).toBeEnabled());
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(useRuntimeStore.getState().sendPrompt).toHaveBeenCalledOnce());
+  await act(async () => { await router.navigate(-1); await router.navigate(-1); });
+  expect(textarea()).toHaveValue("");
+  expect(useRuntimeStore.getState().composerDrafts[key]).toBeUndefined();
+  expect(useUiStore.getState().workspaceReferences).toEqual([]);
+
+  fireEvent.change(textarea(), { target: { value: "An unsent draft" } });
+  fireEvent.click(await screen.findByRole("button", { name: "New research" }));
+  expect(textarea()).toHaveValue("");
+  expect(useRuntimeStore.getState().composerDrafts[key]?.value).toBe("An unsent draft");
+  expect(useRuntimeStore.getState().createNewSession).not.toHaveBeenCalled();
+});
+
 it("reuses the composer across blank routes without delivering old dictation", async () => {
   type Result = { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> };
   let emitResult: (transcript: string) => void = () => { throw new Error("No recognition operation"); };
@@ -375,7 +444,7 @@ it("reuses the composer across blank routes without delivering old dictation", a
 describe("composer send-failure restore", () => {
   it("uses the compact conversation header height", async () => {
     await renderReady();
-    expect(screen.getByRole("banner")).toHaveClass("h-11");
+    expect(screen.getByRole("banner")).toHaveClass("conversation-header");
   });
 
   it("keeps the persisted title when a paged tail has no user block", async () => {

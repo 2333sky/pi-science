@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useRuntimeStore } from "../agent-runtime";
 import { apiRequest } from "../client/api";
 import { configQuery } from "../settings/settings-api";
@@ -76,6 +76,8 @@ export const citationSourceKey = (cwd: string, citationKey: string) => ["citatio
 export const citationEvidenceKey = (row: Pick<CitationEvidence, "kind" | "id" | "requested_id">): string => `${row.kind}:${row.requested_id ?? row.id}`;
 
 export interface CitationEvidenceSet {
+  loading?: boolean;
+  failed?: boolean;
   bySource: Map<string, CitationEvidence>;
   unprocessed: Array<{ kind: string; requested_id: string }>;
 }
@@ -87,7 +89,7 @@ export function useCitationEvidence(cwd: string, text: string, streaming = false
   const { data: config } = useQuery(configQuery<{ citation_auto_verify?: boolean }>(cwd));
   const polls = useRef(0);
   useEffect(() => { polls.current = 0; }, [text]);
-  const { data } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: citationSnapshotKey(cwd, text),
     // The workspace travels with the request: the server scopes the snapshot to
     // it, and without it the read falls back to the server's own directory.
@@ -105,10 +107,12 @@ export function useCitationEvidence(cwd: string, text: string, streaming = false
     staleTime: 60_000,
     retry: false,
   });
-  return {
+  return useMemo(() => ({
+    loading: isLoading,
+    failed: isError,
     bySource: new Map((data?.citations ?? []).map((row) => [citationEvidenceKey(row), row])),
     unprocessed: data?.unprocessed ?? [],
-  };
+  }), [data, isLoading, isError]);
 }
 
 /** The snapshot of one source, read without contacting a provider. Opening a

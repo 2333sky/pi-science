@@ -33,7 +33,7 @@ vi.mock("../../lib/artifacts", async (importOriginal) => {
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="palette-location">{location.pathname}</output>;
+  return <output data-testid="palette-location">{location.pathname}{location.search}</output>;
 }
 
 function Harness({ cwd = "/proj" }: { cwd?: string | null }) {
@@ -104,7 +104,7 @@ beforeEach(async () => {
   useRuntimeStore.setState({
     cwd: "/proj",
     sessions: [
-      { id: "s1", name: "RNA-seq pipeline", updatedAt: "2026-01-01T00:00:00Z" } as never,
+      { id: "s1", name: "RNA-seq pipeline", updated_at: "2026-01-01T00:00:00Z" } as never,
     ],
     activeSessionId: "s1",
   });
@@ -148,17 +148,40 @@ describe("WorkspaceCommandPalette", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     await waitFor(() => {
-      expect(within(dialog).getAllByText("Sessions").length).toBeGreaterThan(0);
+      expect(within(dialog).getAllByText("Research history").length).toBeGreaterThan(0);
       expect(within(dialog).getAllByText("Files").length).toBeGreaterThan(0);
       expect(within(dialog).getAllByText("Settings").length).toBeGreaterThan(0);
       expect(within(dialog).getAllByText("Navigation").length).toBeGreaterThan(0);
       expect(within(dialog).getByRole("option", { name: /RNA-seq pipeline/ })).toBeInTheDocument();
       expect(within(dialog).getByRole("option", { name: /notes\.md/ })).toBeInTheDocument();
+      expect(within(dialog).getByRole("option", { name: "Research tools" })).toBeInTheDocument();
     });
 
     fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it.each([
+    ["capabilities", "Research tools", "/tools"],
+    ["skills", "Skills", "/tools?section=skills"],
+    ["connector", "MCP connectors", "/tools?section=mcp"],
+    ["environments", "Shared environments", "/tools?section=environment"],
+  ])("finds the global %s tool command without a project", async (query, label, destination) => {
+    renderHarness(null);
+    fireEvent.click(screen.getByRole("button", { name: "Trigger" }));
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    const input = await within(dialog).findByRole("combobox");
+    fireEvent.change(input, { target: { value: query } });
+    const option = (await within(dialog).findByText(label, { exact: true })).closest<HTMLElement>('[role="option"]')!;
+    expect(within(dialog).queryByRole("option", { name: /Subagents/ })).toBeNull();
+    if (query === "capabilities") {
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    } else {
+      fireEvent.click(option);
+    }
+    await waitFor(() => expect(screen.getByTestId("palette-location")).toHaveTextContent(destination));
   });
 
   it("searches workspace files asynchronously and opens the selected file on Enter", async () => {
@@ -169,7 +192,7 @@ describe("WorkspaceCommandPalette", () => {
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-    const input = within(dialog).getByRole("combobox", { name: "Search commands, sessions, files, and settings" });
+    const input = within(dialog).getByRole("combobox", { name: "Search research, files, commands, and settings" });
 
     fireEvent.change(input, { target: { value: "spectrum" } });
 
@@ -202,9 +225,15 @@ describe("WorkspaceCommandPalette", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const secondDialog = await screen.findByRole("dialog", { name: "Command palette" });
     const secondInput = within(secondDialog).getByRole("combobox");
-    fireEvent.change(secondInput, { target: { value: "Run history" } });
-    fireEvent.click(await within(secondDialog).findByRole("option", { name: "Run history" }));
+    fireEvent.change(secondInput, { target: { value: "All executions" } });
+    fireEvent.click(await within(secondDialog).findByRole("option", { name: "All executions" }));
     expect(screen.getByTestId("palette-location")).toHaveTextContent("/workspace/%2Fproj/runs");
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const toolsDialog = await screen.findByRole("dialog", { name: "Command palette" });
+    fireEvent.change(within(toolsDialog).getByRole("combobox"), { target: { value: "Research tools" } });
+    fireEvent.click(await within(toolsDialog).findByRole("option", { name: "Research tools" }));
+    expect(screen.getByTestId("palette-location")).toHaveTextContent("/workspace/%2Fproj/tools");
   });
 
   it("refreshes cached file commands when the workspace directory cache changes", async () => {
@@ -232,13 +261,52 @@ describe("WorkspaceCommandPalette", () => {
     expect(await within(dialog).findByRole("option", { name: /zeta\.md/ })).toBeInTheDocument();
   });
 
+  it("loads older research from the footer and exposes matches beyond loaded pages", async () => {
+    const loadMoreSessions = vi.fn(async () => {
+      useRuntimeStore.setState({
+        sessions: [{ id: "old", cwd: "/proj", name: "Older study", updated_at: "2026-01-01T00:00:00Z" }],
+        sessionsHasMore: false,
+      });
+      return 1;
+    });
+    useRuntimeStore.setState({ sessions: [], sessionsHasMore: true, loadMoreSessions });
+    renderHarness();
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    const input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Older study" } });
+    expect(within(dialog).queryByRole("option", { name: /Older study/ })).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Search older research history" }));
+    expect(loadMoreSessions).toHaveBeenCalledTimes(1);
+    expect(await within(dialog).findByRole("option", { name: /Older study/ })).toBeInTheDocument();
+  });
+
+  it("keeps the palette list and reports a failed history load", async () => {
+    const loadMoreSessions = vi.fn(async () => { throw new Error("History unavailable"); });
+    useRuntimeStore.setState({
+      cwd: "/proj",
+      sessions: [{ id: "current", cwd: "/proj", name: "Current study", updated_at: "2026-01-01T00:00:00Z" }],
+      sessionsHasMore: true,
+      loadMoreSessions,
+    });
+    renderHarness();
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Search older research history" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("History unavailable", "error"));
+    expect(within(dialog).getByRole("option", { name: /Current study/ })).toBeInTheDocument();
+  });
+
   it("searches every loaded session of the workspace while recommending only eight", async () => {
     useRuntimeStore.setState({
       cwd: "/proj",
       sessions: Array.from({ length: 10 }, (_, index) => ({
         id: `s${index}`,
         name: `Project session ${index}`,
-        updatedAt: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
       })) as never,
     });
     renderHarness();
@@ -453,7 +521,7 @@ describe("WorkspaceCommandPalette", () => {
       sessions: Array.from({ length: 10 }, (_, index) => ({
         id: `s${index}`,
         name: `Project session ${index}`,
-        updatedAt: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
       })) as never,
     });
     renderHarness();

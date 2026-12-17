@@ -14,7 +14,7 @@ import {
   writeArtifact,
   type LargeFilePointer,
 } from "@/lib/files";
-import { parseTableFile } from "@/lib/shared";
+
 import { formatNumber } from "@/i18n/format";
 import { CodeViewer } from "@/components/code-viewer/CodeViewer";
 import { MarkdownViewer } from "@/components/markdown-viewer/MarkdownViewer";
@@ -25,27 +25,24 @@ import { WorkspaceImagePreview } from "./WorkspaceImagePreview";
 import { PreviewZoomControls, PreviewZoomItems, clampPreviewScale } from "./PreviewZoomControls";
 import { ProvenancePanel } from "./ProvenancePanel";
 import { ArtifactDiffPanel } from "./ArtifactDiffPanel";
-import { getLoadedTablePreview, LazyTablePreview, preloadTablePreview } from "./table-preview-loader";
-import { TableChart } from "./TableChart";
-import { canChart } from "@/lib/shared";
+import { preloadTablePreview } from "./table-preview-loader";
 const DocxView = lazy(() => import("./OfficePreview").then((module) => ({ default: module.DocxView })));
 const PptxView = lazy(() => import("./OfficePreview").then((module) => ({ default: module.PptxView })));
 const XlsxView = lazy(() => import("./OfficePreview").then((module) => ({ default: module.XlsxView })));
-const MoleculeView = lazy(() => import("./MoleculeView").then((module) => ({ default: module.MoleculeView })));
-const MeshView = lazy(() => import("./MeshView").then((module) => ({ default: module.MeshView })));
-import { GenomeView } from "./GenomeView";
-import { FitsView } from "./FitsView";
-import { DosView } from "./DosView";
-import { BandView } from "./BandView";
-import { QCodeView } from "./QCodeView";
-import { AnomalyMapView } from "./AnomalyMapView";
-import { PhaseView } from "./PhaseView";
 import { cn, useScrollMemory } from "@/lib/ui";
+import {ToggleBtn} from "./ToggleBtn";
+import {ViewerHost} from "./science/ViewerHost";
+import {readBytes} from "./science/data";
+import {useUiStore} from "@/lib/ui/store";
+import {isScienceKind, scienceKind} from "@pi-science/contracts/viewers";
+import {PanelsTopLeft} from "lucide-react";
+
 import { previewPolicy } from "@/lib/artifacts/preview-policy";
 import { isSelectAllShortcut, selectAllWithin } from "@/lib/ui/select-all-within";
 import { revealWorkspaceFile } from "@/lib/files";
 import { useInspectorEdit } from "@/lib/ui/use-inspector-edit";
 import { FileToolbar, PreviewDownloadItem, PreviewMoreMenu } from "./PreviewFrame";
+import { useLightweightPreview } from "./use-lightweight-preview";
 
 /** Keep the Markdown DOM bounded. Full text is fetched only when requested. */
 const MARKDOWN_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -105,24 +102,30 @@ export function FilePreviewInspector({
   }, []);
   const narrow = width > 0 && width < 420;
   const wide = width >= 720;
-  const kind = previewKindForName(data.filename);
+  const lightweight = useLightweightPreview();
+  const fileKind = previewKindForName(data.filename);
+  const kind = lightweight && fileKind === "table" ? "text" : fileKind;
+  const mobileFallback = lightweight && (/\.(ipynb|h5|h5ad|he5|hdf5?|nc|nc4|netcdf|parquet)$/i.test(data.filename) || !["text", "markdown", "image", "pdf"].includes(kind));
   const policy = previewPolicy(kind);
-  const needsUrl = policy.load.includes("url");
-  const needsText = policy.load.includes("text");
-  const needsBytes = policy.load.includes("bytes");
+  const needsUrl = !mobileFallback && policy.load.includes("url");
+  const needsText = !mobileFallback && policy.load.includes("text");
+  const needsBytes = !mobileFallback && policy.load.includes("bytes");
 
+  const [binaryText, setBinaryText] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(data.content ?? null);
   const [textTruncated, setTextTruncated] = useState(false);
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<"preview" | "code">(policy.defaultTab);
   const [textScale, setTextScale] = useState(1);
   const supportsTextScale = kind === "text" || kind === "markdown" || (policy.supportsCode && tab === "code");
   const [showHistory, setShowHistory] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [editing, setEditing] = useState(false);
+  const editRef = useRef<{ path: string; original: string } | null>(null);
+  const textWriteRevision = useRef(0);
   const [draft, setDraft] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -130,27 +133,37 @@ export function FilePreviewInspector({
   const [fullTextError, setFullTextError] = useState<string | null>(null);
   const fullTextLoadPathRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    setLoading(true);
-    // Reset per-file state up front: the same inspector instance is reused when
-    // the user opens a different file, and the async loads below only fill in
-    // what the NEW file needs — without this, the previous file's text/url/bytes
-    // would linger and bleed into the new preview.
+  // A preview capability change can swap renderers without changing the file.
+  useLayoutEffect(() => {
+
     setTextScale(1);
-    setText(data.content ?? null);
-    setTextTruncated(false);
-    setUrl(null);
-    setBytes(null);
     setEditing(false);
-    editPathRef.current = null;
+    editRef.current = null;
     setDraft(null);
     setSaveError(null);
     setSaveNotice(null);
     setFullTextLoading(false);
     setFullTextError(null);
     fullTextLoadPathRef.current = null;
+  }, [cwd, data.path, data.root, data.sha256]);
+
+  useEffect(() => {
+    if (kind === "table" && data.content === undefined) {
+      void preloadTablePreview().catch(() => null);
+    }
+  }, [kind, data.content]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const readRevision = textWriteRevision.current;
+    setLoadError(null);
+    setBinaryText(false);
+    setLoading(true);
+    setText(data.content ?? null);
+    setTextTruncated(false);
+    setUrl(null);
+    setBytes(null);
     (async () => {
       try {
         if (needsUrl) {
@@ -158,50 +171,54 @@ export function FilePreviewInspector({
           if (cancelled) return;
           setUrl(u);
           // Browser dev has no local server; html can still preview inline content.
-          if (!u && kind !== "html") {
-            setError(t("filePreview.fileUnavailable"));
+          if (!u && fileKind !== "html") {
+            setLoadError(t("filePreview.fileUnavailable"));
           }
         }
         if (needsText && data.content === undefined) {
-          const tablePreload = kind === "table" ? preloadTablePreview().catch(() => null) : null;
-          const [f] = await Promise.all([
-            readArtifact(
-              data.path,
-              data.root,
-              cwd,
-              kind === "markdown" ? MARKDOWN_PREVIEW_BYTES : undefined,
-              data.sha256,
-            ),
-            tablePreload,
-          ]);
-          if (cancelled) return;
+          const f = await readArtifact(
+            data.path,
+            data.root,
+            cwd,
+            fileKind === "markdown" ? MARKDOWN_PREVIEW_BYTES : undefined,
+            data.sha256,
+          );
+          if (cancelled || readRevision !== textWriteRevision.current) return;
           if (f && f.encoding === "utf8") {
             setText(f.data);
             setTextTruncated(Boolean(f.truncated));
+          } else if (f) {
+            setBinaryText(true);
+          } else {
+            setLoadError(t("filePreview.fileUnavailable"));
           }
-          else if (f) setError(t("filePreview.binaryTextUnsupported"));
-          else setError(t("filePreview.fileUnavailable"));
         }
-        if (needsBytes) {
+        if(needsBytes&&scienceKind(data.filename)){
+          const buffer=await readBytes(previewUrl(data.path,data.root,cwd,data.sha256),controller.signal);
+          if(!cancelled)setBytes(buffer);
+        }else if (needsBytes) {
           const f = await readArtifact(data.path, data.root, cwd, undefined, data.sha256);
           if (cancelled) return;
           if (f && f.encoding === "base64") setBytes(base64ToBytes(f.data));
-          else setError(t("filePreview.fileUnavailable"));
+          else setLoadError(t("filePreview.fileUnavailable"));
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled && readRevision === textWriteRevision.current) {
+          setLoadError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => {
+      controller.abort();
       cancelled = true;
     };
     // `t` intentionally excluded: this effect loads a file, not a UI label; a
     // locale switch mid-load shouldn't re-trigger a network/disk read to refresh
     // an error string.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd, data.path, data.content, data.root, data.sha256, kind, needsUrl, needsText, needsBytes]);
+  }, [cwd, data.path, data.content, data.root, data.sha256, fileKind, needsUrl, needsText, needsBytes]);
 
   const loadFullText = async () => {
     if (!textTruncated || fullTextLoading) return;
@@ -232,11 +249,13 @@ export function FilePreviewInspector({
     }
   };
 
-  const canToggle = policy.supportsCode;
+  const binaryFallback = lightweight && binaryText;
+  const error = loadError ?? (binaryText && !lightweight ? t("filePreview.binaryTextUnsupported") : null);
+  const canToggle = !mobileFallback && policy.supportsCode;
 
   // Editable text files: plain code/text, markdown, csv and html (html stays
   // read-only in its browser preview tab — editing happens on the code tab).
-  const editable = (kind === "text" || kind === "markdown" || kind === "table" || kind === "html")
+  const editable = !lightweight && (kind === "text" || kind === "markdown" || kind === "table" || kind === "html")
     && !loading
     && !error
     && !textTruncated
@@ -244,16 +263,9 @@ export function FilePreviewInspector({
     && !data.sha256;
   const canSave = editing && draft !== null;
 
-  // The inspector instance is reused across files (the same component stays
-  // mounted while data.path changes), so the edit session must be scoped to
-  // the path that was open when editing started. A save that resolves after
-  // the user opened a different file must not write or apply state to the new
-  // file.
-  const editPathRef = useRef<string | null>(null);
-
   const startEdit = () => {
     if (text === null) return;
-    editPathRef.current = data.path;
+    editRef.current = { path: data.path, original: text };
     setDraft(text);
     setSaveError(null);
     setSaveNotice(null);
@@ -261,7 +273,7 @@ export function FilePreviewInspector({
   };
 
   const cancelEdit = () => {
-    editPathRef.current = null;
+    editRef.current = null;
     setEditing(false);
     setDraft(null);
     setSaveError(null);
@@ -270,30 +282,31 @@ export function FilePreviewInspector({
 
   const writeEdit = async () => {
     if (draft === null) return false;
-    const targetPath = editPathRef.current;
-    if (!targetPath) return false;
+    const edit = editRef.current;
+    if (!edit) return false;
     setSaveError(null);
     setSaveNotice(null);
     try {
-      await writeArtifact(targetPath, data.root, cwd, draft);
+      await writeArtifact(edit.path, data.root, cwd, draft);
       // The save may have resolved after the user switched to another file in
       // the same inspector instance — only apply the result when the path is
-      // still the one being edited.
-      if (editPathRef.current !== targetPath) return false;
+      // still being edited in the same edit session.
+      if (editRef.current !== edit) return false;
+      textWriteRevision.current += 1;
       setText(draft);
       setEditing(false);
-      editPathRef.current = null;
+      editRef.current = null;
       setDraft(null);
       setSaveNotice(t("filePreview.saved"));
       window.setTimeout(() => setSaveNotice(null), 2000);
       return true;
     } catch (cause) {
-      if (editPathRef.current !== targetPath) return false;
+      if (editRef.current !== edit) return false;
       setSaveError(cause instanceof Error ? t("filePreview.saveFailed", { message: cause.message }) : String(cause));
       return false;
     }
   };
-  const { saving, save: saveEdit } = useInspectorEdit(tabId, canSave && draft !== text, canSave, writeEdit);
+  const { saving, save: saveEdit } = useInspectorEdit(tabId, canSave && draft !== editRef.current?.original, canSave, writeEdit);
 
   // Where the user was in this file, restored when they come back to it —
   // history browsing keeps its own offset so the two don't clobber each other.
@@ -318,6 +331,9 @@ export function FilePreviewInspector({
   }, [scrollRef, supportsTextScale, editing, showHistory, showDiff]);
 
   const browsing = !editing && !showHistory && !showDiff;
+  const readingDocument = browsing && (
+    (kind === "markdown" && tab === "preview") || (kind === "text" && !data.language)
+  );
   const canCompare = Boolean(data.artifactId && (data.version ?? 0) > 1);
   const canOpen = showOpenExternally && kind !== "html" && !data.sha256;
   const canReveal = data.root === "workspace";
@@ -331,6 +347,8 @@ export function FilePreviewInspector({
       <FileToolbar className={!compactHeader ? "min-h-12" : undefined}>
         {showTitle && <span className="min-w-0 truncate text-sm font-medium text-text">{data.filename}</span>}
         {!compactHeader && versionLabel && <span className="min-w-0 truncate text-ui-caption text-muted">{versionLabel}</span>}
+        {browsing && (!data.root||data.root==="workspace") && (scienceKind(data.filename)||/\.(fa|faa|fna|fasta)$/i.test(data.filename)) &&
+          <button type="button" className="preview-action preview-touch-control" title={t("science.add")} aria-label={t("science.add")} onClick={()=>useUiStore.getState().openInspector({variant:"workbench",cwd,path:data.path,sha256:data.sha256,title:t("science.title"),token:crypto.randomUUID()})}><PanelsTopLeft size={16}/></button>}
         {browsing && canToggle && (narrow ? (
           <DropdownMenu menuWidth={144} renderTrigger={(props) => (
             <button {...props} className="preview-action preview-touch-control px-2" type="button">
@@ -407,7 +425,7 @@ export function FilePreviewInspector({
       </FileToolbar>
       {focused && (kind === "pdf" || (kind === "html" && tab === "preview")) && <p role="note" className="shrink-0 border-b border-border bg-surface-2 px-3 py-1.5 text-ui-caption text-muted">{t(kind === "html" ? "filePreview.frameFocusHint" : "filePreview.pdfFocusHint")}</p>}
 
-      <div data-preview-viewport ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto bg-surface">
+      <div data-preview-viewport ref={scrollRef} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-auto", readingDocument ? "bg-bg" : "bg-surface")}>
         <div className="h-full min-h-full">
         {showHistory && <ProvenancePanel path={data.path} language={data.language} cwd={cwd} />}
         {showDiff && data.artifactId && (
@@ -419,7 +437,7 @@ export function FilePreviewInspector({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               spellCheck={false}
-              readOnly={saving}
+              readOnly={saving || lightweight}
               className="min-h-0 flex-1 resize-none bg-surface p-4 font-mono text-[12.5px] leading-[1.55] text-text outline-none"
               aria-label={`Edit ${data.filename}`}
             />
@@ -442,7 +460,7 @@ export function FilePreviewInspector({
           />
         )}
         {!showHistory && !showDiff && !editing && !loading && !error && (
-          <Suspense fallback={<Note text={t("filePreview.loading")} />}>
+          (mobileFallback || binaryFallback) ? <div role="status" className="p-4 text-sm text-muted">{t("filePreview.mobileDesktopOnly", { defaultValue: "Preview is available on desktop. You can download this file or ask the agent to analyze it." })}</div> : <Suspense fallback={<Note text={t("filePreview.loading")} />}>
             <Body
               source={data}
               textScale={textScale}
@@ -511,88 +529,8 @@ function Body({
     if (kind === "xlsx") return <XlsxView bytes={bytes} scrollKey={`office:${path}`} />;
     return <PptxView bytes={bytes} scrollKey={`office:${path}`} />;
   }
-  if (kind === "mesh") {
-    return bytes !== null ? (
-      <Suspense fallback={<div className="p-4 text-sm text-muted">{t("filePreview.loading3dViewer")}</div>}>
-        <MeshView filename={filename} bytes={bytes} />
-      </Suspense>
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "fits") {
-    return bytes !== null ? (
-      <FitsView filename={filename} bytes={bytes} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "dos") {
-    return bytes !== null ? (
-      <DosView filename={filename} bytes={bytes} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "bands") {
-    return bytes !== null ? (
-      <BandView filename={filename} bytes={bytes} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "qcode") {
-    return text !== null ? (
-      <QCodeView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "anomaly") {
-    return text !== null ? (
-      <AnomalyMapView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "phase") {
-    return text !== null ? (
-      <PhaseView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "molecule") {
-    if (showCode) {
-      return text !== null ? (
-        <div>
-          <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0" />
-        </div>
-      ) : (
-        <Note text={t("filePreview.openInDesktop")} />
-      );
-    }
-    return text !== null ? (
-      <MoleculeView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
-  if (kind === "genome") {
-    if (showCode) {
-      return text !== null ? (
-        <div>
-          <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0" />
-        </div>
-      ) : (
-        <Note text={t("filePreview.openInDesktop")} />
-      );
-    }
-    return text !== null ? (
-      <GenomeView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
+  if(!showCode&&isScienceKind(kind)){
+    return <ViewerHost key={url??path} kind={kind} filename={filename} url={url??undefined} text={text} bytes={bytes}/>
   }
   if (kind === "markdown") {
     if (showCode) {
@@ -620,7 +558,7 @@ function Body({
           onLoadFullText={onLoadFullText}
         />
         <div
-          className="mx-auto w-full max-w-[760px] flex-1 bg-surface outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+          className="mx-auto w-full max-w-[760px] flex-1 bg-bg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
           tabIndex={0}
           onKeyDown={(event) => {
             if (!isSelectAllShortcut(event.nativeEvent)) return;
@@ -708,16 +646,9 @@ function Body({
       <Note text={t("filePreview.loading")} />
     );
   }
-  if (kind === "table") {
-    return text !== null ? (
-      <TableView filename={filename} text={text} />
-    ) : (
-      <Note text={t("filePreview.loading")} />
-    );
-  }
   return text !== null ? (
     <div>
-      <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0" />
+      <CodeViewer fontSize={12.5 * textScale} code={text} language={codeLanguage} className="w-full rounded-none border-0 bg-transparent" />
     </div>
   ) : (
     <Note text={t("filePreview.loading")} />
@@ -757,45 +688,6 @@ function MarkdownPreviewNotice({
           {loading ? t("filePreview.loadingFullMarkdown") : t("filePreview.loadFullMarkdown")}
         </button>
       )}
-    </div>
-  );
-}
-
-/** Tabular file preview with a Table ↔ Chart toggle. The Chart tab appears only
- *  when the data has a numeric column to plot (P1-5 native chart surface). */
-function TableView({ filename, text }: { filename: string; text: string }) {
-  const { t } = useTranslation();
-  const table = useMemo(() => parseTableFile(filename, text), [filename, text]);
-  const [view, setView] = useState<"table" | "chart">("table");
-  const chartable = canChart(table);
-  // Lock the component reference for this TableView instance inside a stable
-  // `<Suspense>` tree: preloaded opens render synchronously without hitting
-  // React 19's 300ms fallback throttle, while a cold open that started via
-  // LazyTablePreview never swaps component types or remounts on parent updates.
-  const [TablePreviewComponent] = useState(() => getLoadedTablePreview() ?? LazyTablePreview);
-  return (
-    <div className="flex h-full flex-col">
-      {chartable && (
-        <div className="flex items-center gap-1 border-b border-border px-3 py-1.5">
-          {/* eslint-disable-next-line i18next/no-literal-string -- "table" is an internal view id, not display text (the visible label is t("filePreview.tableView.table")) */}
-          <ToggleBtn active={view === "table"} onClick={() => setView("table")}>
-            {t("filePreview.tableView.table")}
-          </ToggleBtn>
-          {/* eslint-disable-next-line i18next/no-literal-string -- "chart" is an internal view id, not display text (the visible label is t("filePreview.tableView.chart")) */}
-          <ToggleBtn active={view === "chart"} onClick={() => setView("chart")}>
-            {t("filePreview.tableView.chart")}
-          </ToggleBtn>
-        </div>
-      )}
-      <div data-testid="table-preview-scroller" className="min-h-0 flex-1 overflow-auto">
-        {view === "chart" && chartable ? (
-          <TableChart table={table} />
-        ) : (
-          <Suspense fallback={null}>
-            <TablePreviewComponent table={table} />
-          </Suspense>
-        )}
-      </div>
     </div>
   );
 }
@@ -942,29 +834,5 @@ function LargeFilePointerPanel({ p }: { p: LargeFilePointer }) {
       )}
       {p.note && <div className="mt-2 text-[11.5px] italic text-muted">{p.note}</div>}
     </div>
-  );
-}
-
-function ToggleBtn({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "flex items-center gap-1 rounded px-2 py-1 text-xs",
-        active ? "bg-surface text-text shadow-sm" : "text-muted hover:text-text",
-      )}
-    >
-      {children}
-    </button>
   );
 }

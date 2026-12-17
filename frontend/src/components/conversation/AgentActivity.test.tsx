@@ -43,10 +43,7 @@ describe("completed turn duration", () => {
     />);
 
     const summary = screen.getByRole("button", { name: /Completed · 5\.3s\. Total turn duration: 5\.3s/ });
-    // C16: a quiet completion shows the duration; the state word lives in the
-    // accessible name so screen readers still hear "Completed".
-    expect(summary).toHaveTextContent("5.3s");
-    expect(summary).not.toHaveTextContent("Completed");
+    expect(summary).toHaveTextContent("Completed · 5.3s · Tool calls · 1");
   });
 
   it("reports a whole turn that finished in under 100 ms as less than 0.1 seconds", () => {
@@ -85,7 +82,7 @@ describe("completed turn duration", () => {
   ])("hides an untrusted boundary interval (%s -> %s)", (turnStartedAt, turnEndedAt) => {
     render(<AgentActivity blocks={[tool("read", "read")]} lifecycle="settled" hasFinalAnswer turnStartedAt={turnStartedAt} turnEndedAt={turnEndedAt} />);
 
-    expect(screen.getByText("Completed")).toBeInTheDocument();
+    expect(screen.getByText("Completed · Tool calls · 1")).toBeInTheDocument();
     expect(screen.queryByText(/0\.0s/)).not.toBeInTheDocument();
   });
 

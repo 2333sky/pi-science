@@ -1,9 +1,10 @@
+import { researchToolsPath } from "../../lib/settings/settings-sections";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CommandPalette, CommandPaletteFooter, CommandPaletteInput } from "@astryxdesign/core/CommandPalette";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import type { SearchSource, SearchableItem } from "@astryxdesign/core/Typeahead";
-import { Compass, FileText, FolderOpen, Globe, MessageSquare, Moon, Plus, Settings, Sun } from "lucide-react";
+import { Compass, FileText, FlaskConical, FolderOpen, Globe, MessageSquare, Moon, Plus, Settings, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useRuntimeStore } from "../../lib/agent-runtime";
@@ -13,9 +14,9 @@ import { workspaceFiles, workspaceFilesQuery } from "../../lib/workspace";
 import { useFeedback } from "../feedback/feedback-context";
 import { preloadSettingsContent } from "../settings/settings-loading";
 import type { FileListEntry } from "../sidebar/FileContextMenu";
-import { closeSidebarOnNarrow, useNewWorkspaceConversation, useWorkspaceSidebar } from "../sidebar/workspace-navigation";
+import { closeSidebarOnNarrow, useNewWorkspaceConversation } from "../sidebar/workspace-navigation";
 
-type CommandIconKind = "new" | "session" | "file" | "folder" | "settings" | "nav" | "sun" | "moon" | "locale";
+type CommandIconKind = "new" | "session" | "file" | "folder" | "settings" | "nav" | "tools" | "sun" | "moon" | "locale";
 
 interface PaletteItemAux {
   group: string;
@@ -29,7 +30,6 @@ interface PaletteItemAux {
 type PaletteCommandItem = SearchableItem<PaletteItemAux>;
 
 const SESSION_RECOMMENDATION_LIMIT = 8;
-const SESSION_RESULT_LIMIT = 8;
 
 function renderCommandIcon(kind: CommandIconKind) {
   switch (kind) {
@@ -42,6 +42,7 @@ function renderCommandIcon(kind: CommandIconKind) {
     case "moon": return <Moon size={15} className="shrink-0 text-muted" aria-hidden="true" />;
     case "locale": return <Globe size={15} className="shrink-0 text-muted" aria-hidden="true" />;
     case "nav": return <Compass size={15} className="shrink-0 text-muted" aria-hidden="true" />;
+    case "tools": return <FlaskConical size={15} className="shrink-0 text-muted" aria-hidden="true" />;
   }
 }
 
@@ -70,6 +71,9 @@ export function WorkspaceCommandPalette({
   const navigate = useNavigate();
   const sessions = useRuntimeStore((state) => state.sessions);
   const runtimeCwd = useRuntimeStore((state) => state.cwd);
+  const sessionsHasMore = useRuntimeStore((state) => Boolean(cwd) && state.cwd === cwd && state.sessionsHasMore);
+  const sessionsLoading = useRuntimeStore((state) => Boolean(cwd) && state.cwd === cwd && state.sessionsLoading);
+  const loadMoreSessions = useRuntimeStore((state) => state.loadMoreSessions);
   const newConversation = useNewWorkspaceConversation(cwd);
   const itemsByIdRef = useRef(new Map<string, PaletteCommandItem>());
   const openRequestRef = useRef(0);
@@ -172,7 +176,7 @@ export function WorkspaceCommandPalette({
         label: t("conversation.newSession"),
         auxiliaryData: {
           group: groups.sessions,
-          keywords: ["new", "chat", "conversation", "session", "新建", "对话", "会话"],
+          keywords: ["new", "research", "chat", "conversation", "session", "新建研究", "新研究", "研究", "对话", "会话"],
           icon: "new",
           run: () => newConversation(),
         },
@@ -187,11 +191,10 @@ export function WorkspaceCommandPalette({
           label: title,
           auxiliaryData: {
             group: groups.sessions,
-            keywords: [session.id, title, "session", "chat"],
+            keywords: [session.id, title, "research", "session", "chat", "conversation", "研究", "对话", "会话"],
             subtitle: t("sidebar.conversations"),
             icon: "session",
             run: () => {
-              useWorkspaceSidebar.getState().setTab(cwd, "sessions");
               navigate(`${root}/session/${encodeURIComponent(session.id)}`);
               closeSidebarOnNarrow();
             },
@@ -207,7 +210,7 @@ export function WorkspaceCommandPalette({
         label: t("commandPalette.browseFiles"),
         auxiliaryData: {
           group: groups.files,
-          keywords: ["files", "tree", "explorer", "browse", "文件", "目录"],
+          keywords: ["files", "tree", "explorer", "browse", "research files", "文件", "目录"],
           icon: "folder",
           run: () => {
             useUiStore.getState().setFileTreeOpen(true);
@@ -236,10 +239,8 @@ export function WorkspaceCommandPalette({
       { id: "general", label: t("settings.general"), keywords: ["theme", "language", "appearance", "general"] },
       { id: "models", label: t("settings.models.title"), keywords: ["model", "provider", "api key", "models"] },
       { id: "agent", label: t("settings.agent.title"), keywords: ["agent", "compaction", "behavior"] },
-      { id: "memory", label: t("nav.knowledge"), keywords: ["memory", "knowledge", "recall"] },
-      { id: "skills", label: t("nav.skills"), keywords: ["skills", "tools"] },
+      { id: "memory", label: t("nav.knowledge"), keywords: ["memory", "knowledge", "recall", "research memory", "研究记忆"] },
       { id: "web-search", label: t("settings.webSearch.title"), keywords: ["web", "search", "fetch"] },
-      { id: "mcp", label: t("settings.mcp"), keywords: ["mcp", "connector", "tools"] },
     ] as const;
 
     for (const target of settingsTargets) {
@@ -303,6 +304,55 @@ export function WorkspaceCommandPalette({
     );
 
     // 4. Navigation group
+    otherItems.push(
+      {
+        id: "nav:tools",
+        label: t("nav.tools"),
+        auxiliaryData: {
+          group: groups.navigation,
+          keywords: ["tools", "research tools", "capabilities", "agents", "skills", "mcp", "environment", "科研工具", "能力", "技能", "连接器", "环境"],
+          icon: "tools",
+          run: () => {
+            navigate(researchToolsPath(cwd));
+            closeSidebarOnNarrow();
+          },
+        },
+      },
+      {
+        id: "tool:skills",
+        label: t("skills.title"),
+        auxiliaryData: {
+          group: groups.navigation,
+          subtitle: t("nav.tools"),
+          keywords: ["tools", "research tools", "skills", "技能", "能力"],
+          icon: "tools",
+          run: () => { navigate(researchToolsPath(cwd, "skills")); closeSidebarOnNarrow(); },
+        },
+      },
+      {
+        id: "tool:mcp",
+        label: t("settings.mcp"),
+        auxiliaryData: {
+          group: groups.navigation,
+          subtitle: t("nav.tools"),
+          keywords: ["tools", "research tools", "mcp", "connector", "connectors", "连接器"],
+          icon: "tools",
+          run: () => { navigate(researchToolsPath(cwd, "mcp")); closeSidebarOnNarrow(); },
+        },
+      },
+      {
+        id: "tool:environment",
+        label: t(cwd ? "settings.environments" : "settings.environments.title"),
+        auxiliaryData: {
+          group: groups.navigation,
+          subtitle: t("nav.tools"),
+          keywords: ["tools", "research tools", "environment", "environments", "compute", "环境", "计算"],
+          icon: "tools",
+          run: () => { navigate(researchToolsPath(cwd, "environment")); closeSidebarOnNarrow(); },
+        },
+      },
+    );
+
     if (cwd) {
       otherItems.push(
         {
@@ -310,10 +360,9 @@ export function WorkspaceCommandPalette({
           label: t("sidebar.conversations"),
           auxiliaryData: {
             group: groups.navigation,
-            keywords: ["workspace", "conversations", "home", "对话"],
+            keywords: ["workspace", "research", "research history", "conversations", "home", "研究", "研究记录", "对话"],
             icon: "session",
             run: () => {
-              useWorkspaceSidebar.getState().showConversations(cwd);
               navigate(root);
               closeSidebarOnNarrow();
             },
@@ -324,7 +373,7 @@ export function WorkspaceCommandPalette({
           label: t("nav.knowledge"),
           auxiliaryData: {
             group: groups.navigation,
-            keywords: ["memory", "knowledge", "记忆"],
+            keywords: ["memory", "knowledge", "research memory", "记忆", "研究记忆"],
             icon: "nav",
             run: () => {
               navigate(`${root}/memory`);
@@ -333,11 +382,22 @@ export function WorkspaceCommandPalette({
           },
         },
         {
-          id: "nav:runs",
-          label: t("sidebar.runs"),
+          id: "tool:agents",
+          label: t("settings.subagents.title"),
           auxiliaryData: {
             group: groups.navigation,
-            keywords: ["runs", "executions", "history", "运行"],
+            subtitle: t("nav.tools"),
+            keywords: ["tools", "research tools", "agents", "subagents", "agent", "智能体", "子智能体"],
+            icon: "tools",
+            run: () => { navigate(`${root}/tools?section=agents`); closeSidebarOnNarrow(); },
+          },
+        },
+        {
+          id: "nav:runs",
+          label: t("runs.allExecutions"),
+          auxiliaryData: {
+            group: groups.navigation,
+            keywords: ["runs", "executions", "research history", "运行", "执行记录"],
             icon: "nav",
             run: () => {
               navigate(`${root}/runs`);
@@ -350,7 +410,7 @@ export function WorkspaceCommandPalette({
           label: t("nav.files"),
           auxiliaryData: {
             group: groups.navigation,
-            keywords: ["files", "all files", "文件"],
+            keywords: ["files", "all files", "research files", "文件"],
             icon: "folder",
             run: () => {
               navigate(`${root}/files`);
@@ -392,7 +452,7 @@ export function WorkspaceCommandPalette({
     const matches: PaletteCommandItem[] = [];
     const { newSessionItem, sessionItems, otherItems } = commandItems;
     if (newSessionItem && matchesQuery(newSessionItem, trimmed)) matches.push(newSessionItem);
-    matches.push(...sessionItems.filter((item) => matchesQuery(item, trimmed)).slice(0, SESSION_RESULT_LIMIT));
+    matches.push(...sessionItems.filter((item) => matchesQuery(item, trimmed)));
     matches.push(...otherItems.filter((item) => matchesQuery(item, trimmed)));
     return matches;
   }, [commandItems, staticCommands]);
@@ -518,6 +578,18 @@ export function WorkspaceCommandPalette({
             <span className="inline-flex items-center gap-1"><Kbd keys="enter" /> {t("commandPalette.hintSelect")}</span>
             <span className="inline-flex items-center gap-1"><Kbd keys="esc" /> {t("commandPalette.hintClose")}</span>
           </span>
+          {sessionsHasMore && (
+            <button
+              type="button"
+              disabled={sessionsLoading}
+              onClick={() => void loadMoreSessions().catch((error: unknown) => {
+                toast(error instanceof Error ? error.message : t("sidebar.loadError"), "error");
+              })}
+              className="shrink-0 rounded-input px-2 py-1 text-ui-label font-medium text-link transition-colors hover:bg-surface-hover disabled:opacity-50"
+            >
+              {t(sessionsLoading ? "commandPalette.loadingResearch" : "commandPalette.loadMoreResearch")}
+            </button>
+          )}
         </CommandPaletteFooter>
       }
       renderItem={(item) => (

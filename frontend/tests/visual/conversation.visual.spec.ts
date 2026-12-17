@@ -16,19 +16,45 @@ async function openSettledConversation(page: import("@playwright/test").Page) {
   await waitForConversationSettled(page);
 }
 
+async function expectAlignedBlocks(page: import("@playwright/test").Page) {
+  for (const selector of [".research-table", ".conversation-code"]) {
+    const blocks = page.locator(`.conversation-slot .conversation-prose ${selector}`);
+    await expect(blocks.first()).toBeVisible();
+    const offsets = await blocks.evaluateAll(nodes => nodes.flatMap(block => {
+      const column = block.closest(".conversation-prose")!.getBoundingClientRect();
+      const rect = block.getBoundingClientRect();
+      return [Math.abs(rect.left - column.left), Math.abs(rect.right - column.right)];
+    }));
+    expect(Math.max(...offsets), selector).toBeLessThanOrEqual(1);
+  }
+}
+
 test("settled conversation with markdown, table, tool card and code block", async ({ page }) => {
   await openSettledConversation(page);
+  // Scroll up as a reader would, pausing follow before expanding the trace.
+  const scroller = page.locator(".conversation-scroller");
+  async function scrollToStart() {
+    await scroller.evaluate(node => {
+      node.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000, bubbles: true }));
+      node.scrollTop = 0;
+    });
+    await expect.poll(() => scroller.evaluate(node => node.scrollTop)).toBe(0);
+  }
+  await scrollToStart();
   // The activity surface aggregates the turn's tool events behind one summary,
   // so expanding the summary is what reveals the bash tool row; opening the row
   // then shows its output in the baseline.
   await page.getByRole("button", { name: /^Completed · 1m00s\. Total turn duration: 1m00s$/ }).click();
   await page.getByRole("button", { name: /bash/i }).click();
   await expect(page.getByText("condition,value", { exact: false })).toBeVisible();
+  await scrollToStart();
+  await expect(page.getByRole("button", { name: /bash/i })).toBeInViewport();
   await screenshot(page, "conversation-settled.png");
 });
 
 test("user bubble and assistant content stay inside the thread column on narrow screens", async ({ page }) => {
   await openSettledConversation(page);
+  await expectAlignedBlocks(page);
   const overflow = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     innerWidth: window.innerWidth,
@@ -217,3 +243,80 @@ async function expectControlsInsideComposer(card: Locator) {
   expect(layout.outside).toEqual([]);
   expect(layout.overlapping).toEqual([]);
 }
+
+test("mixed research resources stay compact across turns and an Inspector split", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "Exercise multiple real container sizes in one session");
+  const ids = Array.from({ length: 100 }, (_, i) => `10.1038/paper${i}`);
+  const history = [
+    ...FIXTURES.history,
+    { id: "followup", role: "user", content: [{ type: "text", text: "复核数据和文献" }] },
+    { id: "result", role: "assistant", content: [{ type: "text", text: [
+      "## 研究结果 · Results", ids.join(" "), "See `data/a.csv` and `data/b.csv`.",
+      "| Condition | Value |", "| --- | ---: |", "| Control | 0.0003 |",
+      "", "```python", "x = " + "1234".repeat(90), "```",
+    ].join("\n") }] },
+  ];
+  await page.route(`**/api/sessions/${VISUAL_SESSION}/messages?*`, route => route.fulfill({
+    json: { messages: history, has_more: false, next_cursor: null, snapshot_version: "mixed" },
+  }));
+  await page.route(`**/api/sessions/${VISUAL_SESSION}/artifacts*`, route => route.fulfill({
+    json: { turns: [...FIXTURES.artifactTurns, {
+      ...FIXTURES.artifactTurns[0], turn_id: "turn-2", assistant_message_id: "result", turn_ordinal: 2,
+      artifacts: Array.from({ length: 50 }, (_, i) => ({
+        artifactId: `doc${i}`, path: `result-${i}.pdf`, mime: "application/pdf", size: 100, kind: "file",
+      })),
+    }] },
+  }));
+  await page.route("**/api/files/probe/**", route => route.fulfill({ json: { is_dir: false, size: 42 } }));
+  await page.route("**/api/citations/snapshot*", route => route.fulfill({ json: { citations: [] } }));
+  await page.goto(SESSION_ROUTE);
+  const footer = page.locator(".turn-footer").filter({ hasText: "GENERATED · 50" });
+  await expect(footer.getByText("REFERENCED · 2")).toBeVisible();
+  await expect(footer.getByText("References (100)")).toHaveAttribute("aria-expanded", "false");
+  await expect(footer.locator(".turn-preview > div")).toHaveCount(3);
+  for (const width of [1280, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 980 });
+    await expectAlignedBlocks(page);
+    expect(await footer.evaluate(node => node.clientHeight)).toBeLessThanOrEqual(160);
+    expect(await page.locator(".conversation-scroller").evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1440, height: 980 });
+  const before = await footer.evaluate(node => node.clientWidth);
+  await page.getByRole("button", { name: "View TSV in Inspector" }).last().click();
+  await expect(page.locator('[data-variant="artifact"]').getByText("Control")).toBeVisible();
+  await expect.poll(() => footer.evaluate(node => node.clientWidth)).toBeLessThan(before);
+  await expectAlignedBlocks(page);
+  await footer.scrollIntoViewIfNeeded();
+  await expect(page.getByPlaceholder("Filter rows")).toBeVisible();
+  await expect(page).toHaveScreenshot("conversation-mixed-split.png", { maxDiffPixelRatio: 0.001 });
+});
+
+test("a long model bibliography takes one row while collapsed", async ({ page }, testInfo) => {
+  test.skip(!["desktop-light", "mobile"].includes(testInfo.project.name), "Check a desktop and a phone layout");
+  const entries = Array.from({ length: 100 }, (_, index) => `${index + 1}. Bibliography entry ${index + 1}`);
+  const history = [
+    ...FIXTURES.history,
+    { id: "bibliography-question", role: "user", content: [{ type: "text", text: "List the papers." }] },
+    { id: "bibliography-result", role: "assistant", content: [{ type: "text", text: [
+      "The bibliography follows.", "", "## Bibliography", ...entries,
+    ].join("\n") }] },
+  ];
+  await page.route(`**/api/sessions/${VISUAL_SESSION}/messages?*`, route => route.fulfill({
+    json: { messages: history, has_more: false, next_cursor: null, snapshot_version: "bibliography" },
+  }));
+  await page.goto(SESSION_ROUTE);
+  const turn = page.locator("[data-thread-block-ids]").filter({ hasText: "The bibliography follows." });
+  const references = turn.getByRole("button", { name: "References", exact: true });
+  const footer = turn.locator(".turn-footer");
+  await expect(references).toHaveAttribute("aria-expanded", "false");
+  await expect(turn.getByText("Bibliography entry 100", { exact: true })).toHaveCount(0);
+  const collapsedHeight = await footer.evaluate(node => node.clientHeight);
+  expect(collapsedHeight).toBeLessThanOrEqual(48);
+
+  await references.click();
+  await expect(turn.getByText("Bibliography entry 100", { exact: true })).toBeVisible();
+  expect(await footer.evaluate(node => node.clientHeight)).toBeGreaterThan(collapsedHeight);
+  await references.click();
+  await expect(turn.getByText("Bibliography entry 100", { exact: true })).toHaveCount(0);
+  expect(await footer.evaluate(node => node.clientHeight)).toBe(collapsedHeight);
+});

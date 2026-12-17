@@ -6,6 +6,7 @@ import { McpExecutionClock } from "./mcp-execution-clock.js";
 import { value } from "@earendil-works/pi-agent-core/node";
 import { networkApprovalEndpoint } from "../../sandbox/network-approval-channel.js";
 import { requestNetworkApproval } from "../../sandbox/network-approval-client.js";
+import { workbenchNames, workbenchTools } from "./workbench-tools.js";
 import { AgentMemoryClient } from "./memory-tools.js";
 import { loadPrompt } from "../prompts/compose.js";
 import { runtimeContext } from "../prompts/runtime-context.js";
@@ -437,6 +438,14 @@ export class SessionRuntime {
               ? workspaceDiscoveryTools({ cwd: options.cwd, skillFiles: currentSkillFiles })
               : []),
             ...(memoryClient?.tools() ?? []),
+            ...(interactive &&
+            !candidateScoped &&
+            !options.parentSessionId &&
+            !options.delegatedAgent &&
+            memoryUrl &&
+            memoryToken
+              ? workbenchTools(options.cwd, session.metadata.id, memoryUrl, memoryToken)
+              : []),
             confinedReadTool(
               workspaceFileTool(
                 createReadTool(),
@@ -603,6 +612,7 @@ export class SessionRuntime {
         "search_memory",
         "read_memory",
         "write_memory",
+        ...workbenchNames,
       ])
         if (available.has(name) && !activeTools.includes(name)) activeTools.push(name);
       if (

@@ -65,6 +65,8 @@ jobs:
         run: node --test .github/scripts/changes.test.mjs
       - name: Lint server and frontend
         run: pnpm lint
+      - name: Verify generated Astryx theme
+        run: pnpm --filter frontend theme:check
       - name: Typecheck all packages
         run: pnpm typecheck
       - name: Check shell scripts
@@ -285,6 +287,19 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm --filter frontend exec playwright test --config playwright.visual.config.ts --grep @accessibility
 
+      - name: Upload Settings review screenshots
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-review-screenshots
+          path: frontend/tests/visual/.artifacts/settings-matrix-*/**/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Run design system browser regressions
+        if: runner.os == 'Linux'
+        run: pnpm --filter frontend exec playwright test --config playwright.visual.config.ts design-system.spec.ts --project desktop-light
+
       - name: Run workspace sidebar interaction tests
         if: runner.os == 'Linux'
         run: |
@@ -297,6 +312,18 @@ jobs:
         with:
           name: workspace-sidebar-interactions
           path: frontend/tests/visual/.artifacts
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+      - name: Run workspace file tree browser regressions
+        run: pnpm --filter frontend exec playwright test --config playwright.visual.config.ts file-tree.spec.ts --project desktop-light --project desktop-dark --project mobile --update-snapshots=none --output tests/visual/.artifacts/file-tree
+
+      - name: Upload file tree failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: file-tree-browser-failures
+          path: frontend/tests/visual/.artifacts/file-tree
           if-no-files-found: ignore
           include-hidden-files: true
 
@@ -317,8 +344,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     name: production install (${{ matrix.os }})
-    # Use macOS 15 ARM64 while keeping the matrix check name stable.
-    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15' || matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false

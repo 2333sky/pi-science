@@ -15,7 +15,8 @@ import { PreviewLayoutMenu } from "./PreviewLayoutMenu";
 
 import { InspectorTabContextMenu, OpenInspectorFiles } from "./InspectorTabMenus";
 
-const openFileMenu = '[aria-haspopup="menu"][aria-expanded="true"]';
+// Astryx renders dropdowns with a header as dialog popovers.
+const openFileMenu = '[aria-expanded="true"]:is([aria-haspopup="menu"], [aria-haspopup="dialog"])';
 
 function tabTitle(data: Inspector, sessionKernelTitle: string): string {
   switch (data.variant) {
@@ -24,6 +25,7 @@ function tabTitle(data: Inspector, sessionKernelTitle: string): string {
     case "pdf": return data.filename || data.path?.split(/[\\/]/).pop() || "PDF";
     case "artifact": return data.filename || data.title;
     case "notebook": return data.notebookId;
+    case "workbench": return data.title;
     case "notebook-panel": return sessionKernelTitle;
   }
 }
@@ -58,6 +60,17 @@ export function InspectorTabs({
   const [mountedTabIds, setMountedTabIds] = useState<Set<string>>(
     () => (activeTabId ? new Set([activeTabId]) : new Set()),
   );
+  useEffect(()=>{
+    if(!visible||tabs.find(tab=>tab.id===activeTabId)?.data.variant!=="workbench")return;
+    function toggle(event:KeyboardEvent){
+      if((event.metaKey||event.ctrlKey)&&event.shiftKey&&event.key.toLowerCase()==="w"){
+        event.preventDefault();
+        setExpandedTabId(id=>id?null:activeTabId)
+      }
+    }
+    window.addEventListener("keydown",toggle);
+    return ()=>window.removeEventListener("keydown",toggle)
+  },[visible,tabs,activeTabId]);
   const expandedPanelRef = useRef<HTMLDivElement | null>(null);
   const tabScrollRef = useRef<HTMLDivElement | null>(null);
   // Focus origin of the expanded dialog, restored when it closes.
@@ -221,7 +234,7 @@ export function InspectorTabs({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="preview-tab-bar flex h-11 shrink-0 items-center border-b border-border bg-surface px-1">
+      <div className="preview-tab-bar flex shrink-0 items-center border-b border-border bg-surface px-1">
         {showFileTreeToggle && <PreviewFileTreeToggle />}
         <div ref={tabScrollRef} role="tablist" aria-label={t("filePreview.openFiles")}
           className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden [container-type:inline-size] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -231,7 +244,7 @@ export function InspectorTabs({
               return (
                 <div key={tab.id} data-inspector-tab-item="" title={"path" in tab.data ? tab.data.path : tab.title}
                   className={cn("group relative flex h-full min-w-[min(7rem,100cqi)] max-w-[min(12rem,100cqi)] shrink-0 items-center gap-1 pl-2 pr-1",
-                    active ? "bg-surface-raised text-text" : "text-muted hover:bg-surface-hover hover:text-text")}
+                    active ? "bg-bg text-text" : "text-muted hover:bg-surface-hover hover:text-text")}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     contextAnchorRef.current = event.currentTarget.querySelector('[role="tab"]');
@@ -332,6 +345,7 @@ export function InspectorTabs({
                 <ErrorBoundary>
                   <InspectorShell
                     inspector={tab.data}
+                    visible={visible && active}
                     tabId={tab.id}
                     onClose={() => requestTabClose(tab.id)}
                     cwd={cwd}

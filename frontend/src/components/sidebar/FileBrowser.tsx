@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useTreeFocus } from "@astryxdesign/core/hooks";
-import { AtSign, Folder, FolderOpen, ChevronRight, ChevronDown, RefreshCw, FolderPlus, FilePlus, Loader2, Search, X, ListFilter, Link2 } from "lucide-react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMediaQuery, useTreeFocus } from "@astryxdesign/core/hooks";
+import { AtSign, MoreHorizontal, Folder, FolderOpen, ChevronRight, ChevronDown, RefreshCw, FolderPlus, FilePlus, Loader2, Search, X, ListFilter, Link2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { cn, copyTextToClipboard, useUiStore } from "../../lib/ui";
 import { pinnedFileInspector, previewKindForName } from "../../lib/artifacts";
 import { preloadTablePreview } from "../inspector/table-preview-loader";
+import { useLightweightPreview } from "../inspector/use-lightweight-preview";
 import { absoluteWorkspacePath } from "../../lib/files/workspace-path";
 import { SIDEBAR_FILE_LIMIT, downloadWorkspaceFile, sortFileEntries, subscribeWorkspaceFileEvents, workspaceFiles, type WorkspaceGitLineStats } from "../../lib/workspace";
 import { baseName, createDraft, editErrorFor, parentDir, planCommit, projectEditRows, renameDraft, type EditRow, type FileKind, type InlineEditDraft } from "../../lib/workspace/inline-file-edit";
 import { useFeedback } from "../feedback/feedback-context";
+import { ErrorState } from "../ui/controls";
 import { iconForFile } from "../files/file-icon";
 import { InlineNameInput } from "../files/InlineNameInput";
 import { refreshInspectorAfterRename } from "../files/refresh-inspector-after-rename";
@@ -18,6 +20,9 @@ import { useRuntimeStore } from "../../lib/agent-runtime";
 import { Icon } from "../ui/Icon";
 import { ApiError, apiRequest } from "../../lib/client/api";
 import { writeWorkspaceReferenceDrag } from "../../lib/files";
+import { FileTreeSticky } from "./FileTreeSticky";
+import { activeFileTreeGroup, indexFileTree, isTreeDescendant, projectStickyRows, treeRowKey } from "./file-tree-layout";
+import { MAX_ANIMATED_TREE_ROWS, projectFileTreeMotion, useFileTreeMotion, type FileTreeRenderRow } from "./use-file-tree-motion";
 
 interface DirState { entries: FileListEntry[]; loading: boolean; error: string | null }
 interface TreeEntry extends FileListEntry { depth: number; displayName?: string; compactRootPath?: string }
@@ -109,6 +114,9 @@ export function FileBrowser({
 }) {
   const { t } = useTranslation();
   const { confirm, toast } = useFeedback();
+  const coarsePointer = useMediaQuery("(pointer: coarse)", false);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)", false);
+  const lightweight = useLightweightPreview();
   const fullTreeMode = mode === "page" || mode === "pane";
   const [entries, setEntries] = useState<FileListEntry[]>([]);
   // One inline name editor at a time, so no combination of state can render two inputs.
@@ -118,6 +126,9 @@ export function FileBrowser({
   const draftRef = useRef<InlineEditDraft | null>(null);
   const updateDraft = (next: InlineEditDraft | null) => { draftRef.current = next; setDraft(next); };
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [readyCwd, setReadyCwd] = useState<string | null>(null);
   const [gitRefresh, setGitRefresh] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -128,12 +139,18 @@ export function FileBrowser({
   const [folderStates, setFolderStates] = useState<Map<string, DirState>>(new Map());
   const openFoldersRef = useRef<Set<string>>(new Set());
   const rootRef = useRef<HTMLDivElement>(null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const attachScroller = useCallback((node: HTMLElement | Window | null) => {
+    if (node === null || node instanceof HTMLElement) setScroller(node);
+  }, []);
+  const folderVersions = useRef(new Map<string, number>());
+  const pendingFolders = useRef(new Map<string, number>());
+  const folderSequence = useRef(0);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const displayedEntriesRef = useRef<TreeEntry[]>([]);
   const resizeStartRef = useRef<{ pointerId: number; y: number; height: number } | null>(null);
-  // Guards async results: any newer load/toggle invalidates older in-flight
-  // requests (workspace switch, rapid toggles, revision bumps).
+  // Root refreshes and individual folder toggles have independent lifetimes.
   const requestTokenRef = useRef(0);
   // Quiet polling participates in result freshness, but must not take ownership
   // of the foreground loading indicator. Otherwise a poll that supersedes a
@@ -181,16 +198,17 @@ export function FileBrowser({
   // A row can be outside the Virtuoso window when Home/End or reveal asks for
   // it. Remember the request; the row's ref callback focuses it the moment it
   // mounts. No frame polling: mounting is the event.
-  const pendingRowFocusRef = useRef<{ path: string; waitingForReveal: boolean } | null>(null);
+  const pendingRowFocusRef = useRef<{ path: string; phase: "reveal" | "collapse" | "mount" } | null>(null);
   const cancelTreeRowFocus = useCallback(() => { pendingRowFocusRef.current = null; }, []);
   const requestTreeRowFocus = useCallback((path: string) => {
     const mountedRow = rowRefs.current.get(path);
     if (mountedRow?.isConnected) {
       pendingRowFocusRef.current = null;
       mountedRow.focus();
-      return;
+      return true;
     }
-    pendingRowFocusRef.current = { path, waitingForReveal: false };
+    pendingRowFocusRef.current = { path, phase: "mount" };
+    return false;
   }, []);
   const attachTreeRow = useCallback((path: string, node: HTMLButtonElement | null) => {
     if (!node) {
@@ -198,7 +216,7 @@ export function FileBrowser({
       return;
     }
     rowRefs.current.set(path, node);
-    if (pendingRowFocusRef.current?.path === path && !pendingRowFocusRef.current.waitingForReveal) {
+    if (pendingRowFocusRef.current?.path === path && pendingRowFocusRef.current.phase === "mount") {
       pendingRowFocusRef.current = null;
       node.focus();
     }
@@ -223,6 +241,15 @@ export function FileBrowser({
   const gitStatusIndex = useMemo(() => buildGitStatusIndex(gitStatuses), [gitStatuses]);
   const gitStatsIndex = useMemo(() => buildGitStatsIndex(gitStats), [gitStats]);
   const normalizedSearch = searchQuery.trim();
+  const motionEnabled = visible && active && !reducedMotion && !normalizedSearch;
+  const motionIdentity = useMemo(
+    () => ({ cwd, mode, changedOnly, fileType, normalizedSearch, motionEnabled }),
+    [cwd, mode, changedOnly, fileType, normalizedSearch, motionEnabled],
+  );
+  const currentMotionIdentity = useRef(motionIdentity);
+  currentMotionIdentity.current = motionIdentity;
+  const motion = useFileTreeMotion<TreeEntry>(rootRef, motionEnabled, motionIdentity);
+  const resetMotion = motion.reset;
 
   useEffect(() => {
     setDropTarget(null);
@@ -303,6 +330,7 @@ export function FileBrowser({
     if (!quiet) {
       visibleLoadTokenRef.current = token;
       setLoading(true);
+      setLoadError(null);
     }
     try {
       const rootEntries = fullTreeMode
@@ -310,6 +338,7 @@ export function FileBrowser({
         : await workspaceFiles.sidebar(cwd, signal, recentRootPathsRef.current);
       if (token !== requestTokenRef.current || signal?.aborted) return;
       setEntries(rootEntries);
+      setLoadError(null);
       if (!initializedRef.current && token === visibleLoadTokenRef.current) {
         visibleLoadTokenRef.current = null;
         setLoading(false);
@@ -317,7 +346,8 @@ export function FileBrowser({
 
       // Re-read every folder that is currently expanded (not just work/), so
       // files created by a finished turn show up everywhere the user is looking.
-      const dirs = [...openFoldersRef.current];
+      const dirs = [...openFoldersRef.current].filter((path) => !pendingFolders.current.has(path));
+      const versions = new Map(folderVersions.current);
       const results = await Promise.all(dirs.map(async (dir) => {
         try {
           return { dir, result: await workspaceFiles.directory(cwd, dir, signal) };
@@ -329,6 +359,7 @@ export function FileBrowser({
       setFolderStates((prev) => {
         const next = new Map(prev);
         for (const item of results) {
+          if (!openFoldersRef.current.has(item.dir) || folderVersions.current.get(item.dir) !== versions.get(item.dir)) continue;
           if ("result" in item && item.result) next.set(item.dir, { entries: item.result.entries, loading: false, error: null });
           else next.set(item.dir, { entries: prev.get(item.dir)?.entries ?? [], loading: false, error: "error" in item ? item.error : "unknown error" });
         }
@@ -343,12 +374,13 @@ export function FileBrowser({
           setOpenFolders((prev) => { const next = new Set(prev); next.add(work.path); return next; });
           openFoldersRef.current.add(work.path);
           setFolderStates((prev) => { const next = new Map(prev); next.set(work.path, { entries: [], loading: true, error: null }); return next; });
+          const version = folderVersions.current.get(work.path);
           try {
             const result = await workspaceFiles.directory(cwd, work.path, signal);
             if (token !== requestTokenRef.current || signal?.aborted) return;
             setFolderStates((prev) => {
               const next = new Map(prev);
-              if (!next.get(work.path)?.loading) return next;
+              if (!next.get(work.path)?.loading || folderVersions.current.get(work.path) !== version) return next;
               next.set(work.path, { entries: result.entries, loading: false, error: null });
               return next;
             });
@@ -356,7 +388,7 @@ export function FileBrowser({
             if (token !== requestTokenRef.current || signal?.aborted) return;
             setFolderStates((prev) => {
               const next = new Map(prev);
-              if (!next.get(work.path)?.loading) return next;
+              if (!next.get(work.path)?.loading || folderVersions.current.get(work.path) !== version) return next;
               next.set(work.path, { entries: [], loading: false, error: error instanceof Error ? error.message : String(error) });
               return next;
             });
@@ -364,7 +396,12 @@ export function FileBrowser({
         }
       }
     } catch (error) {
-      if (!signal?.aborted) toast(error instanceof Error ? error.message : t("files.loadError"), "error");
+      // A stale request must not publish a failure over a newer listing.
+      if (token === requestTokenRef.current && !signal?.aborted) {
+        const message = error instanceof Error ? error.message : t("files.loadError");
+        setLoadError(message);
+        toast(message, "error");
+      }
     } finally {
       if (token === requestTokenRef.current && !signal?.aborted) {
         setReadyCwd(cwd);
@@ -377,11 +414,19 @@ export function FileBrowser({
     }
   }, [cwd, fullTreeMode, t, toast]);
 
+  useLayoutEffect(() => () => {
+    requestTokenRef.current += 1;
+    folderVersions.current.clear();
+    pendingFolders.current.clear();
+  }, [cwd]);
+
   // Reset per-workspace state when the cwd changes.
   useEffect(() => {
     initializedRef.current = false;
     requestTokenRef.current += 1;
     setReadyCwd(null);
+    setLoadError(null);
+    setSearchError(null);
     openFoldersRef.current = new Set();
     setOpenFolders(new Set());
     setFolderStates(new Map());
@@ -462,18 +507,35 @@ export function FileBrowser({
     if (!fullTreeMode || !normalizedSearch) {
       setSearchResults([]);
       setSearchLoading(false);
+      setSearchError(null);
       return;
     }
     const controller = new AbortController();
+    // Treat the debounce window as loading; otherwise an empty result flashes
+    // before the search has actually run.
+    setSearchLoading(true);
+    setSearchError(null);
     const timer = window.setTimeout(() => {
-      setSearchLoading(true);
       void workspaceFiles.search(cwd, normalizedSearch, controller.signal)
-        .then((results) => { if (!controller.signal.aborted) setSearchResults(results); })
-        .catch((error) => { if (!controller.signal.aborted) toast(error instanceof Error ? error.message : t("files.loadError"), "error"); })
+        .then((results) => {
+          if (controller.signal.aborted) return;
+          setSearchResults(results);
+          setSearchError(null);
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return;
+          const message = error instanceof Error ? error.message : t("files.searchError");
+          // The previous query's rows no longer describe this search.
+          setSearchResults([]);
+          setSearchError(message);
+          toast(message, "error");
+        })
         .finally(() => { if (!controller.signal.aborted) setSearchLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [cwd, normalizedSearch, fullTreeMode, t, toast]);
+  }, [cwd, normalizedSearch, fullTreeMode, searchAttempt, t, toast]);
+
+  const retrySearch = () => setSearchAttempt((attempt) => attempt + 1);
 
   const handleClick = (entry: TreeEntry) => {
     if (entry.isDir) {
@@ -484,7 +546,7 @@ export function FileBrowser({
       toggleFolder(entry.compactRootPath ?? entry.path);
       return;
     }
-    if (previewKindForName(entry.name) === "table") {
+    if (!lightweight && previewKindForName(entry.name) === "table") {
       void preloadTablePreview().catch(() => undefined);
     }
     // File-tree clicks resolve the newest published version first so the
@@ -493,16 +555,22 @@ export function FileBrowser({
   };
 
   const revealTreePath = useCallback(async (targetPath: string, targetIsDirectory = false) => {
+    resetMotion();
     revealRequestRef.current?.abort();
     const request = new AbortController();
     revealRequestRef.current = request;
     setRevealPath(null);
-    pendingRowFocusRef.current = { path: targetPath, waitingForReveal: true };
+    pendingRowFocusRef.current = { path: targetPath, phase: "reveal" };
     const parts = targetPath.split("/").filter(Boolean);
     const directoryParts = targetIsDirectory ? parts : parts.slice(0, -1);
     const ancestors = directoryParts.map((_, index) => directoryParts.slice(0, index + 1).join("/"));
     setSearchQuery("");
     setChangedOnly(false);
+    const version = ++folderSequence.current;
+    for (const path of ancestors) {
+      pendingFolders.current.delete(path);
+      folderVersions.current.set(path, version);
+    }
     openFoldersRef.current = new Set([...openFoldersRef.current, ...ancestors]);
     setOpenFolders(new Set(openFoldersRef.current));
     const results = await Promise.all(ancestors.map(async (path) => {
@@ -513,13 +581,14 @@ export function FileBrowser({
     setFolderStates((previous) => {
       const next = new Map(previous);
       for (const item of results) {
+        if (folderVersions.current.get(item.path) !== version) continue;
         if ("result" in item && item.result) next.set(item.path, { entries: item.result.entries, loading: false, error: null });
         else next.set(item.path, { entries: [], loading: false, error: "error" in item ? item.error : t("files.loadError") });
       }
       return next;
     });
-    setRevealPath(targetPath);
-  }, [cwd, t]);
+    if (folderSequence.current === version) setRevealPath(targetPath);
+  }, [cwd, resetMotion, t]);
 
   const revealFolder = (dirPath: string) => revealTreePath(dirPath, true);
 
@@ -529,21 +598,37 @@ export function FileBrowser({
     void revealTreePath(fileTreeReveal.path);
   }, [clearFileTreeReveal, cwd, fileTreeReveal, fullTreeMode, revealTreePath]);
 
-  const toggleFolder = useCallback(async (dirPath: string) => {
+  const toggleFolder = async (dirPath: string, interactive = true) => {
+    setRevealPath(null);
+    if (pendingRowFocusRef.current?.phase === "reveal") cancelTreeRowFocus();
+
     const isClosing = openFoldersRef.current.has(dirPath);
-    setOpenFolders((prev) => {
-      const next = new Set(prev);
-      if (isClosing) next.delete(dirPath); else next.add(dirPath);
-      openFoldersRef.current = next;
-      return next;
-    });
+    const token = ++folderSequence.current;
+    folderVersions.current.set(dirPath, token);
+    const nextOpen = new Set(openFoldersRef.current);
+    if (isClosing) nextOpen.delete(dirPath); else nextOpen.add(dirPath);
+    openFoldersRef.current = nextOpen;
+    setOpenFolders(nextOpen);
     if (isClosing) {
-      // Dropping the cached state means reopening always re-reads from the
-      // server instead of reusing a possibly stale listing.
+      pendingFolders.current.delete(dirPath);
+      if (interactive) motion.collapse(dirPath, rows);
+      else motion.stop(dirPath);
+      const edit = draftRef.current?.edit;
+      const editPath = edit?.mode === "rename" ? edit.path : edit?.dir;
+      const hidesEditor = editPath && (isTreeDescendant(editPath, dirPath) || (edit?.mode === "create" && editPath === dirPath));
+      if (hidesEditor) updateDraft(null);
+      if (hidesEditor || (focusedPath && isTreeDescendant(focusedPath, dirPath))) {
+        const ownsFocus = scroller?.contains(document.activeElement);
+        setFocusedPath(dirPath);
+        if (ownsFocus) pendingRowFocusRef.current = { path: dirPath, phase: "collapse" };
+      }
+      // Reopening re-reads the directory. The motion snapshot is presentation only.
       setFolderStates((prev) => { const next = new Map(prev); next.delete(dirPath); return next; });
       return;
     }
-    const token = ++requestTokenRef.current;
+    if (!interactive) motion.stop(dirPath);
+    else if (motion.transitions.current.has(dirPath)) motion.run(dirPath, 1);
+    pendingFolders.current.set(dirPath, token);
     setFolderStates((prev) => { const next = new Map(prev); next.set(dirPath, { entries: prev.get(dirPath)?.entries ?? [], loading: true, error: null }); return next; });
     try {
       const loaded = new Map<string, DirState>();
@@ -565,19 +650,35 @@ export function FileBrowser({
           loaded.set(currentPath, { entries: result.entries, loading: false, error: null });
         }
       }
-      if (token !== requestTokenRef.current) return;
+      if (pendingFolders.current.get(dirPath) !== token) return;
+      pendingFolders.current.delete(dirPath);
+      if (interactive && currentMotionIdentity.current === motionIdentity && motion.enabled) {
+        const visibleCount = result.entries.length;
+        if (visibleCount <= MAX_ANIMATED_TREE_ROWS) motion.run(dirPath, 1, { listingRows: rowsRef.current });
+        else motion.stop(dirPath);
+      }
       if (compactPaths.length) {
-        openFoldersRef.current = new Set([...openFoldersRef.current, ...compactPaths]);
-        setOpenFolders(new Set(openFoldersRef.current));
+        const compactOpen = new Set(openFoldersRef.current);
+        for (const path of compactPaths) {
+          if ((folderVersions.current.get(path) ?? 0) > token) continue;
+          folderVersions.current.set(path, token);
+          compactOpen.add(path);
+        }
+        openFoldersRef.current = compactOpen;
+        setOpenFolders(compactOpen);
       }
       setFolderStates((prev) => {
         const next = new Map(prev);
         if (!next.get(dirPath)?.loading) return next;
-        for (const [path, state] of loaded) next.set(path, state);
+        for (const [path, state] of loaded) {
+          if ((folderVersions.current.get(path) ?? 0) <= token) next.set(path, state);
+        }
         return next;
       });
     } catch (error) {
-      if (token !== requestTokenRef.current) return;
+      if (pendingFolders.current.get(dirPath) !== token) return;
+      pendingFolders.current.delete(dirPath);
+      motion.stop(dirPath);
       setFolderStates((prev) => {
         const next = new Map(prev);
         const current = next.get(dirPath);
@@ -586,7 +687,7 @@ export function FileBrowser({
         return next;
       });
     }
-  }, [cwd, fileType, fullTreeMode]);
+  };
 
   const folderEntries = useMemo(() => {
     const seen = new Set<string>();
@@ -630,7 +731,18 @@ export function FileBrowser({
       .map((entry): TreeEntry => ({ ...entry, depth: 0 }))
     : folderEntries, [changedOnly, fileType, folderEntries, gitStatusIndex, normalizedSearch, searchResults]);
   displayedEntriesRef.current = displayedEntries;
-  const rows = useMemo(() => projectEditRows(displayedEntries, draft), [displayedEntries, draft]);
+  const logicalRows = useMemo(() => projectEditRows(displayedEntries, draft), [displayedEntries, draft]);
+  const layout = useMemo(() => indexFileTree(displayedEntries), [displayedEntries]);
+  const activeGroup = normalizedSearch ? undefined : activeFileTreeGroup(layout.directories, activePreviewPath, focusedPath);
+  const rows = useMemo(() => {
+    // Progress is written directly to CSS. Reproject when a transition starts or ends.
+    void motion.revision;
+    return projectFileTreeMotion(logicalRows, motion.enabled ? motion.transitions.current : new Map(), layout.bounds);
+  }, [layout.bounds, logicalRows, motion.enabled, motion.revision, motion.transitions]);
+  const syncMotionRows = motion.syncRows;
+  useLayoutEffect(() => { syncMotionRows(rows); }, [rows, syncMotionRows]);
+  const stickyLayout = useMemo(() => projectStickyRows(displayedEntries, rows, layout, draft?.edit),
+    [displayedEntries, draft?.edit, layout, rows]);
   // Virtuoso indexes its data (the projected rows, including an inline editor),
   // while focus intent is keyed by path: map a logical entry to its rendered row.
   const rowsRef = useRef(rows);
@@ -641,17 +753,20 @@ export function FileBrowser({
       setFocusedPath(null);
       return;
     }
-    if (!focusedPath || !displayedEntries.some((entry) => entry.path === focusedPath)) setFocusedPath(displayedEntries[0]!.path);
+    if (!focusedPath || !displayedEntries.some((entry) => entry.path === focusedPath)) {
+      const remapped = displayedEntries.find((entry) => entry.compactRootPath === focusedPath);
+      setFocusedPath(remapped?.path ?? displayedEntries[0]!.path);
+    }
   }, [displayedEntries, focusedPath]);
 
   useLayoutEffect(() => {
     if (!revealPath || readyCwd !== cwd || normalizedSearch) return;
-    const index = rows.findIndex((row) => row.kind === "entry" && row.row.path === revealPath);
+    const index = rows.findIndex(({ item, exiting }) => !exiting && item.kind === "entry" && item.row.path === revealPath);
     if (index < 0) return;
     setRevealPath(null);
     setLocatedPath(revealPath);
     const intent = pendingRowFocusRef.current;
-    if (intent?.path === revealPath && intent.waitingForReveal) {
+    if (intent?.path === revealPath && intent.phase === "reveal") {
       setFocusedPath(revealPath);
       requestTreeRowFocus(revealPath);
       virtuosoRef.current?.scrollToIndex({ index, align: "center" });
@@ -659,13 +774,31 @@ export function FileBrowser({
     window.setTimeout(() => setLocatedPath((current) => current === revealPath ? null : current), 2_000);
   }, [cwd, normalizedSearch, readyCwd, requestTreeRowFocus, revealPath, rows]);
 
+  useLayoutEffect(() => {
+    const intent = pendingRowFocusRef.current;
+    if (intent?.phase !== "collapse") return;
+    const index = rows.findIndex(({ item, exiting }) =>
+      !exiting && item.kind === "entry" && treeRowKey(item.row) === intent.path);
+    const item = rows[index]?.item;
+    if (item?.kind !== "entry") {
+      cancelTreeRowFocus();
+      return;
+    }
+    setFocusedPath(item.row.path);
+    if (!requestTreeRowFocus(item.row.path)) {
+      // Virtuoso must use the new projection. The old index can refer to a
+      // sibling after the focused subtree disappears.
+      virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+    }
+  }, [cancelTreeRowFocus, requestTreeRowFocus, rows]);
+
   const focusTreeEntry = useCallback((index: number) => {
     const entriesList = displayedEntriesRef.current;
     const bounded = Math.max(0, Math.min(entriesList.length - 1, index));
     const entry = entriesList[bounded];
     if (!entry) return;
     setFocusedPath(entry.path);
-    const renderedIndex = rowsRef.current.findIndex((row) => row.kind === "entry" && row.row.path === entry.path);
+    const renderedIndex = rowsRef.current.findIndex(({ item, exiting }) => !exiting && item.kind === "entry" && item.row.path === entry.path);
     requestTreeRowFocus(entry.path);
     virtuosoRef.current?.scrollToIndex({ index: renderedIndex >= 0 ? renderedIndex : bounded, align: "center" });
   }, [requestTreeRowFocus]);
@@ -881,7 +1014,7 @@ export function FileBrowser({
     setSearchQuery("");
     const dir = entry ? (entry.isDir ? entry.path : parentDir(entry.path)) : "";
     // A collapsed target hides its own first child, so open it before rendering the input.
-    if (entry?.isDir && !openFoldersRef.current.has(entry.path)) void toggleFolder(entry.path);
+    if (entry?.isDir && !openFoldersRef.current.has(entry.path)) void toggleFolder(entry.path, false);
     updateDraft(createDraft(kind, dir, entry?.path ?? null));
   };
 
@@ -897,6 +1030,12 @@ export function FileBrowser({
   // rather than remapped, so the renamed folder reads as a fresh collapsed entry.
   const forgetSubtree = (root: string) => {
     const within = (path: string) => path === root || path.startsWith(`${root}/`);
+    for (const path of openFoldersRef.current) {
+      if (!within(path)) continue;
+      pendingFolders.current.delete(path);
+      folderVersions.current.set(path, ++folderSequence.current);
+      motion.stop(path);
+    }
     openFoldersRef.current = new Set([...openFoldersRef.current].filter((path) => !within(path)));
     setOpenFolders(new Set(openFoldersRef.current));
     setFolderStates((prev) => new Map([...prev].filter(([path]) => !within(path))));
@@ -964,7 +1103,7 @@ export function FileBrowser({
     }
   };
 
-  const renderTreeRow = (item: EditRow<TreeEntry>) => {
+  const renderTreeRow = (item: EditRow<TreeEntry>, exiting: boolean) => {
     if (item.kind === "editor") return draft ? (
       <InlineNameInput
         key="inline-editor"
@@ -988,28 +1127,35 @@ export function FileBrowser({
     const fileGlyph = e.isDir ? null : iconForFile(e.name);
     return (
       <div
-        key={e.path}
-        role="treeitem"
-        aria-level={e.depth + 1}
-        data-tree-id={e.path}
-        data-tree-open={e.isDir ? String(isOpen) : undefined}
+        key={treeRowKey(e)}
+        role={exiting ? undefined : "treeitem"}
+        aria-level={exiting ? undefined : e.depth + 1}
+        data-tree-id={exiting ? undefined : e.path}
+        data-tree-open={!exiting && e.isDir ? String(isOpen) : undefined}
         onMouseEnter={() => setHoveredPath(e.path)}
         onMouseLeave={() => setHoveredPath((current) => (current === e.path ? null : current))}
-        className={cn("group/row relative", e.depth > 0 && "tree-row-enter")}
+        className="group/row relative"
       >
-        {e.depth > 0 && Array.from({ length: e.depth }, (_, level) => (
+        {!normalizedSearch && (layout.ancestors.get(e.path) ?? []).map((ancestor) => (
           <span
-            key={level}
+            key={ancestor.path}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 border-l border-border/45 transition-colors duration-fast group-hover/tree:border-border/85"
-            style={{ left: `${13 + level * 14}px` }}
+            data-active={ancestor.path === activeGroup || undefined}
+            className="file-tree-guide pointer-events-none absolute inset-y-0 border-l border-border"
+            style={{ left: 13 + ancestor.depth * 14 }}
           />
         ))}
         <div className="relative flex items-center">
           <button
-            ref={(node) => attachTreeRow(e.path, node)}
+            ref={exiting ? undefined : (node) => attachTreeRow(e.path, node)}
             onClick={() => handleClick(e)}
-            onFocus={() => setFocusedPath(e.path)}
+            onFocus={(event) => {
+              setFocusedPath(e.path);
+              if (!scroller) return;
+              const stickyHeight = Number.parseFloat(scroller.style.scrollPaddingTop) || 0;
+              const rowTop = event.currentTarget.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+              if (stickyHeight && rowTop < stickyHeight) scroller.scrollTop -= stickyHeight - rowTop;
+            }}
             onContextMenu={(event) => handleContextMenu(event, e)}
             draggable
             onDragStart={(event) => writeWorkspaceReferenceDrag(event.dataTransfer, { cwd, ...(conversationKey !== undefined ? { conversationKey } : {}), path: e.path, name: e.name, isDir: e.isDir })}
@@ -1019,10 +1165,10 @@ export function FileBrowser({
             data-file-drop-directory={e.isDir}
             data-drop-state={dropTarget?.path === e.path && dropTarget.valid ? "valid" : dropTarget?.path === e.path && !dropTarget.valid ? "invalid" : undefined}
             className={cn(
-              "relative flex h-8 w-full min-w-0 items-center gap-2 truncate rounded-small px-2 text-left text-ui-caption transition-[color,background-color,box-shadow] duration-fast ease-standard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+              "relative flex h-8 w-full min-w-0 items-center gap-2 truncate [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:pr-12 rounded-small px-2 text-left text-ui-caption transition-[color,background-color,box-shadow] duration-fast ease-standard focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
               isActiveFile
-                ? "bg-surface-raised font-medium text-text shadow-sm before:absolute before:left-0 before:h-4 before:w-[2.5px] before:rounded-r-full before:bg-accent before:content-['']"
-                : "text-text/85 hover:bg-surface-hover/85 hover:text-text",
+                ? "bg-surface-selected font-medium text-text before:absolute before:left-0 before:h-4 before:w-[2.5px] before:rounded-r-full before:bg-accent before:content-['']"
+                : "text-text/85 hover:bg-surface-hover hover:text-text",
               isReferenced && "bg-accent/10 text-accent ring-1 ring-inset ring-accent/25",
               locatedPath === e.path && "bg-accent/15 text-accent ring-2 ring-inset ring-accent/40",
               dropTarget?.path === e.path && dropTarget.valid && "bg-accent-soft/55 ring-2 ring-inset ring-accent/60",
@@ -1032,7 +1178,7 @@ export function FileBrowser({
             style={{ paddingLeft: `${8 + e.depth * 14}px` }}
             aria-current={isActiveFile ? "true" : undefined}
             aria-expanded={e.isDir ? isOpen : undefined}
-            tabIndex={(focusedPath ?? displayedEntries[0]?.path) === e.path ? 0 : -1}
+            tabIndex={!exiting && (focusedPath ?? displayedEntries[0]?.path) === e.path ? 0 : -1}
           >
             {e.isDir
               ? <Icon icon={ChevronRight} size="xs" className={cn("shrink-0 text-muted transition-transform duration-fast ease-standard", isOpen && "rotate-90 text-text")} />
@@ -1040,7 +1186,7 @@ export function FileBrowser({
             <Icon
               icon={e.isDir ? (isOpen ? FolderOpen : Folder) : fileGlyph!.icon}
               size="sm"
-              className={cn("shrink-0 transition-colors duration-fast", e.isDir ? (isOpen ? "text-accent" : "text-accent/70") : fileGlyph!.tone)}
+              className={cn("shrink-0 transition-colors duration-fast", e.isDir ? (isOpen ? "text-text" : "text-muted") : "text-muted")}
             />
             <span className="min-w-0 flex-1 truncate">{e.displayName ?? e.name}</span>
             {isReferenced && <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-accent"><Link2 size={11} />{fullTreeMode && t("files.referenced")}</span>}
@@ -1074,16 +1220,30 @@ export function FileBrowser({
             ) : null}
             {isLoading && <Icon icon={Loader2} size="xs" className="ml-auto shrink-0 animate-spin text-muted" />}
           </button>
-          {!isLoading && hoveredPath === e.path && (
+          {!isLoading && !coarsePointer && hoveredPath === e.path && (
             <button
               type="button"
               aria-label={e.isDir ? t("files.referenceFolder") : t("files.referenceFile")}
               title={canReference ? t(e.isDir ? "files.referenceFolder" : "files.referenceFile") : t("files.referenceRequiresConversation")}
               disabled={!canReference}
               onClick={(ev) => { ev.stopPropagation(); toggleReferenceEntry(e); }}
-              className="absolute right-1 flex h-6 w-6 items-center justify-center rounded-small bg-surface-raised/95 text-muted shadow-sm transition-[color,background-color] duration-fast ease-standard hover:bg-surface-hover hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50"
+              className={cn("absolute right-1 h-6 w-6 items-center justify-center rounded-small bg-surface-raised/95 text-muted shadow-sm transition-[color,background-color] duration-fast ease-standard hover:bg-surface-hover hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11", hoveredPath === e.path ? "flex" : "hidden")}
             >
               <AtSign size={12} aria-hidden="true" />
+            </button>
+          )}
+          {!isLoading && coarsePointer && (
+            <button
+              type="button"
+              aria-label={`${t("common.moreActions")}: ${e.name}`}
+              aria-haspopup="menu"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setContextMenu({ entry: e, point: { x: rect.left, y: rect.bottom } });
+              }}
+              className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-small bg-surface-raised text-muted hover:text-text focus-visible:ring-2 focus-visible:ring-accent/40"
+            >
+              <MoreHorizontal size={18} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -1091,6 +1251,19 @@ export function FileBrowser({
       </div>
     );
   };
+
+  const renderProjectedRow = ({ item, progress, exiting = false }: FileTreeRenderRow<TreeEntry>, index: number) => (
+    <div
+      key={item.kind === "entry" ? treeRowKey(item.row) : "inline-editor"}
+      data-file-tree-row={index}
+      inert={exiting}
+      aria-hidden={exiting || undefined}
+      className={progress ? "file-tree-motion-row" : undefined}
+      style={progress ? { "--file-tree-row-progress": progress } as CSSProperties : undefined}
+    >
+      <div className={progress ? "min-h-0 overflow-hidden" : undefined}>{renderTreeRow(item, exiting)}</div>
+    </div>
+  );
 
   return (
     <div
@@ -1131,32 +1304,31 @@ export function FileBrowser({
         <div className="h-px shrink-0 bg-faint" />
       ))}
       <div className="flex min-h-0 flex-1 flex-col pt-2">
-        {fullTreeMode && (
-          <label className="mx-2 mb-2 flex h-9 shrink-0 items-center gap-2 rounded-input bg-surface-2 px-2.5 text-muted transition-[background-color,box-shadow] duration-fast ease-standard focus-within:bg-surface-raised focus-within:shadow-sm">
-            <Icon icon={Search} size="sm" className="shrink-0" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              aria-label={t("files.search")}
-              placeholder={t("files.searchPlaceholder")}
-              className="min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-muted/70"
-            />
-            {searchLoading ? <Icon icon={Loader2} size="xs" className="shrink-0 animate-spin" /> : searchQuery && (
-              <button
-                type="button"
-                aria-label={t("files.clearSearch")}
-                title={t("files.clearSearch")}
-                onClick={() => setSearchQuery("")}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-input hover:bg-surface-hover hover:text-text"
-              >
-                <Icon icon={X} size="xs" />
-              </button>
-            )}
-          </label>
-        )}
-        <div className="flex items-center">
-          {embedded ? <span className="flex-1 px-2 text-ui-caption font-medium text-muted">{t("nav.files")}</span> : <button
+        <div className={cn("flex flex-wrap items-center gap-1.5", fullTreeMode ? "mx-2 mb-2" : "px-1")}>
+          {fullTreeMode ? (
+            <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-input max-sm:basis-full max-sm:h-11 bg-surface-2 px-2.5 text-muted transition-[background-color,box-shadow] duration-fast ease-standard focus-within:bg-surface-raised focus-within:shadow-sm">
+              <Icon icon={Search} size="sm" className="shrink-0" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                aria-label={t("files.search")}
+                placeholder={t("files.searchPlaceholder")}
+                className="min-w-0 flex-1 bg-transparent text-ui-label text-text outline-none placeholder:text-muted/70 max-md:text-base"
+              />
+              {searchLoading ? <Icon icon={Loader2} size="xs" className="shrink-0 animate-spin" /> : searchQuery && (
+                <button
+                  type="button"
+                  aria-label={t("files.clearSearch")}
+                  title={t("files.clearSearch")}
+                  onClick={() => setSearchQuery("")}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-input hover:bg-surface-hover hover:text-text"
+                >
+                  <Icon icon={X} size="xs" />
+                </button>
+              )}
+            </label>
+          ) : embedded ? <span className="flex-1 px-2 text-ui-caption font-medium text-muted">{t("nav.files")}</span> : <button
             type="button"
             onClick={() => { setExpanded(!expanded); if (!expanded) void loadFiles(); }}
             className="flex h-tool min-w-0 flex-1 items-center gap-1.5 px-2 text-ui-caption font-medium text-muted hover:text-text"
@@ -1164,45 +1336,47 @@ export function FileBrowser({
             <Icon icon={expanded ? ChevronDown : ChevronRight} size="xs" />
             <span className="truncate">{t("nav.files")}</span>
           </button>}
-          <button
-            type="button"
-            aria-label={t("files.newFile")}
-            title={t("files.newFile")}
-            onClick={() => startCreate("file", null)}
-            className="flex h-tool w-tool shrink-0 items-center justify-center rounded-small text-muted transition-[color,background-color,box-shadow] duration-fast ease-standard hover:bg-surface-raised hover:text-text hover:shadow-sm"
-          >
-            <Icon icon={FilePlus} size="xs" />
-          </button>
-          <button
-            type="button"
-            aria-label={t("files.newFolder")}
-            title={t("files.newFolder")}
-            onClick={() => startCreate("dir", null)}
-            className="flex h-tool w-tool shrink-0 items-center justify-center rounded-small text-muted transition-[color,background-color,box-shadow] duration-fast ease-standard hover:bg-surface-raised hover:text-text hover:shadow-sm"
-          >
-            <Icon icon={FolderPlus} size="xs" />
-          </button>
-          {fullTreeMode && gitRepository && (
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
-              aria-label={t("files.changedOnly")}
-              title={t("files.changedOnly")}
-              aria-pressed={changedOnly}
-              onClick={() => setChangedOnly((value) => !value)}
-              className={cn("flex h-tool w-tool shrink-0 items-center justify-center rounded-input text-muted transition-colors hover:bg-surface-hover hover:text-text", changedOnly && "bg-accent/10 text-accent")}
+              aria-label={t("files.newFile")}
+              title={t("files.newFile")}
+              onClick={() => startCreate("file", null)}
+              className="flex h-tool w-tool shrink-0 items-center justify-center rounded-small text-muted [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-[color,background-color] duration-fast ease-standard hover:bg-surface-hover hover:text-text"
             >
-              <Icon icon={ListFilter} size="xs" />
+              <Icon icon={FilePlus} size="xs" />
             </button>
-          )}
-          <button
-            type="button"
-            aria-label={t("files.refresh", { defaultValue: "Refresh files" })}
-            title={t("files.refresh", { defaultValue: "Refresh files" })}
-            onClick={refreshFiles}
-            className="flex h-tool w-tool shrink-0 items-center justify-center rounded-small text-muted transition-[color,background-color,box-shadow] duration-fast ease-standard hover:bg-surface-raised hover:text-text hover:shadow-sm"
-          >
-            <Icon icon={RefreshCw} size="xs" className={loading ? "animate-spin" : ""} />
-          </button>
+            <button
+              type="button"
+              aria-label={t("files.newFolder")}
+              title={t("files.newFolder")}
+              onClick={() => startCreate("dir", null)}
+              className="flex h-tool w-tool shrink-0 items-center justify-center rounded-small text-muted [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-[color,background-color] duration-fast ease-standard hover:bg-surface-hover hover:text-text"
+            >
+              <Icon icon={FolderPlus} size="xs" />
+            </button>
+            {fullTreeMode && gitRepository && (
+              <button
+                type="button"
+                aria-label={t("files.changedOnly")}
+                title={t("files.changedOnly")}
+                aria-pressed={changedOnly}
+                onClick={() => setChangedOnly((value) => !value)}
+                className={cn("flex h-tool w-tool shrink-0 items-center justify-center rounded-input text-muted [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-colors hover:bg-surface-hover hover:text-text", changedOnly && "bg-surface-selected text-text")}
+              >
+                <Icon icon={ListFilter} size="xs" />
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={t("files.refresh", { defaultValue: "Refresh files" })}
+              title={t("files.refresh", { defaultValue: "Refresh files" })}
+              onClick={refreshFiles}
+              className="flex h-tool w-tool shrink-0 items-center justify-center rounded-small text-muted [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-[color,background-color] duration-fast ease-standard hover:bg-surface-hover hover:text-text"
+            >
+              <Icon icon={RefreshCw} size="xs" className={loading ? "animate-spin" : ""} />
+            </button>
+          </div>
         </div>
         {visible && (
           <div
@@ -1228,22 +1402,76 @@ export function FileBrowser({
               }
               setDropTarget(null);
             }}
-            className={cn("group/tree mt-1 flex min-h-0 flex-1 flex-col gap-0.5 rounded-input", !fullTreeMode && "overflow-y-auto pr-0.5", dropTarget?.path === "" && dropTarget.valid && "bg-accent-soft/45 ring-2 ring-inset ring-accent/60")}
+            className={cn("group/tree mt-1 flex min-h-0 flex-1 flex-col gap-0.5 rounded-input", dropTarget?.path === "" && dropTarget.valid && "bg-accent-soft/45 ring-2 ring-inset ring-accent/60")}
           >
             {!draft && displayedEntries.length === 0 ? (
-              <p className="px-2 py-5 text-center text-ui-meta text-muted/75">
-                {loading || searchLoading ? t("common.loading") : t("files.emptyState")}
-              </p>
-            ) : fullTreeMode ? (
-              <div className="min-h-0 flex-1">
-                <Virtuoso
-                  ref={virtuosoRef}
-                  data={rows}
-                  computeItemKey={(_index, item) => item.kind === "editor" ? "inline-editor" : item.row.path}
-                  itemContent={(_index, item) => renderTreeRow(item)}
-                />
+              normalizedSearch ? (
+                searchError ? (
+                  <div className="px-2 py-3">
+                    <ErrorState retry={retrySearch} retryLabel={t("common.retry")} busy={searchLoading}>
+                      {t("files.searchError")}
+                    </ErrorState>
+                  </div>
+                ) : (
+                  <p className="px-2 py-5 text-center text-ui-meta text-muted/75">
+                    {searchLoading ? t("common.loading") : t("files.noSearchResults")}
+                  </p>
+                )
+              ) : loadError ? (
+                <div className="px-2 py-3">
+                  <ErrorState retry={refreshFiles} retryLabel={t("common.retry")} busy={loading}>
+                    {t("files.loadError")}
+                  </ErrorState>
+                </div>
+              ) : (
+                <p className="px-2 py-5 text-center text-ui-meta text-muted/75">
+                  {loading ? t("common.loading") : t("files.emptyState")}
+                </p>
+              )
+            ) : (
+              <div
+                className="file-tree-scroll relative min-h-0 flex-1"
+                onPointerMove={(event) => {
+                  event.currentTarget.toggleAttribute("data-mouse-hover", event.pointerType === "mouse");
+                }}
+                onPointerEnter={(event) => {
+                  event.currentTarget.toggleAttribute("data-mouse-hover", event.pointerType === "mouse");
+                }}
+                onPointerDown={(event) => {
+                  if (event.pointerType !== "mouse") event.currentTarget.removeAttribute("data-mouse-hover");
+                }}
+                onPointerLeave={(event) => event.currentTarget.removeAttribute("data-mouse-hover")}
+                onPointerCancel={(event) => event.currentTarget.removeAttribute("data-mouse-hover")}
+              >
+                {fullTreeMode ? (
+                  <Virtuoso
+                    ref={virtuosoRef}
+                    scrollerRef={attachScroller}
+                    data={rows}
+                    defaultItemHeight={coarsePointer ? 44 : 32}
+                    increaseViewportBy={132}
+                    computeItemKey={(_index, { item }) => item.kind === "editor" ? "inline-editor" : treeRowKey(item.row)}
+                    itemContent={(index, item) => renderProjectedRow(item, index)}
+                  />
+                ) : (
+                  <div ref={attachScroller} className="h-full overflow-y-auto pr-0.5">
+                    <div>{rows.map(renderProjectedRow)}</div>
+                  </div>
+                )}
+                {!normalizedSearch && (
+                  <FileTreeSticky
+                    scroller={scroller}
+                    rows={stickyLayout.entries}
+                    ancestors={stickyLayout.ancestors}
+                    starts={stickyLayout.starts}
+                    ends={stickyLayout.ends}
+                    coarsePointer={coarsePointer}
+                    dropTarget={dropTarget}
+                    onToggle={(entry) => void toggleFolder(treeRowKey(entry))}
+                  />
+                )}
               </div>
-            ) : rows.map(renderTreeRow)}
+            )}
             <div className={cn(
               "mt-auto flex min-h-10 shrink-0 items-center justify-center rounded-input px-2.5 py-2 text-center text-ui-meta transition-[background-color,color] duration-fast ease-standard",
               dropTarget?.path === "" && dropTarget.valid
@@ -1261,7 +1489,7 @@ export function FileBrowser({
       </div>
 
       {/* Context menu */}
-      {contextMenu && <FileContextMenu entry={contextMenu.entry} referenced={referencedPaths.has(contextMenu.entry.path)} point={contextMenu.point} onClose={() => setContextMenu(null)} onToggleReference={canReference ? () => toggleReferenceEntry(contextMenu.entry) : undefined} onCopy={(text) => void copyToClipboard(text)} onCopyAbsolutePath={() => void copyToClipboard(absoluteWorkspacePath(cwd, contextMenu.entry.path))} onDownload={() => void downloadEntry(contextMenu.entry)} onReveal={() => void revealEntry(contextMenu.entry)} onCreateFile={() => startCreate("file", contextMenu.entry)} onCreateFolder={() => startCreate("dir", contextMenu.entry)} onRename={() => startRename(contextMenu.entry)} onDelete={() => void deleteEntry(contextMenu.entry)} />}
+      {contextMenu && <FileContextMenu onWorkbench={()=>{openInspector({variant:"workbench",cwd,path:contextMenu.entry.path,title:t("science.title"),token:crypto.randomUUID()});setContextMenu(null)}} entry={contextMenu.entry} referenced={referencedPaths.has(contextMenu.entry.path)} point={contextMenu.point} onClose={() => setContextMenu(null)} onToggleReference={canReference ? () => toggleReferenceEntry(contextMenu.entry) : undefined} onCopy={(text) => void copyToClipboard(text)} onCopyAbsolutePath={() => void copyToClipboard(absoluteWorkspacePath(cwd, contextMenu.entry.path))} onDownload={() => void downloadEntry(contextMenu.entry)} onReveal={() => void revealEntry(contextMenu.entry)} onCreateFile={() => startCreate("file", contextMenu.entry)} onCreateFolder={() => startCreate("dir", contextMenu.entry)} onRename={() => startRename(contextMenu.entry)} onDelete={() => void deleteEntry(contextMenu.entry)} />}
     </div>
   );
 }

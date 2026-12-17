@@ -197,10 +197,9 @@ export function AgentActivity({ blocks, lifecycle = "active", cwd, part = "both"
   // says the run went wrong.
   const failureSuffix = lifecycle !== "failed" && failureCount > 0 ? t("conversation.activity.failureSummary", { count: failureCount }) : "";
   const summaryLabel = `${stateLabel}${processDuration ? ` · ${processDuration}` : ""}${failureSuffix}${noAnswer ? ` · ${t("conversation.activity.noAnswer")}` : ""}`;
-  // C16: a quiet completion keeps its state word in the accessible name only;
-  // the visible summary is the duration, which is the information users scan for.
-  const quietCompletion = state === "completed" && failureCount === 0 && !noAnswer && Boolean(processDuration);
-  const visibleSummary = quietCompletion ? processDuration! : summaryLabel;
+  const visibleSummary = state === "completed" && tools.length
+    ? `${summaryLabel} · ${t("conversation.toolCount", { count: tools.length })}`
+    : summaryLabel;
 
   return <div id={blocks.length === 1 && blocks[0].kind === "tool" ? `thread-block-${blocks[0].id}` : undefined} data-thread-block-ids={blocks.map((block) => block.id).join(" ")} data-state={state} data-motion={progressAppearance.motion} style={activityStyle(progressAppearance)} className={cn(styles.root, "min-w-0 scroll-mt-4")}>
     {traceBlocks.length > 0 ? (

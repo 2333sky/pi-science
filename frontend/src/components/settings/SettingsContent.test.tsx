@@ -93,49 +93,26 @@ describe("SettingsContent", () => {
     expect(screen.getByRole("tab", { name: "General & appearance" })).toHaveAttribute("aria-selected", "true");
     const panel = screen.getByRole("tabpanel", { name: "General & appearance" });
     expect(panel).toHaveAttribute("aria-labelledby", "settings-tab-general");
-    expect(panel.querySelector(":scope > div > div")).toHaveClass("md:px-0");
-    expect(panel.querySelector(":scope > div > div")).not.toHaveClass("md:px-6");
+    expect(panel).toHaveAttribute("tabindex", "0");
   });
 
-  it("marks the active tab with the elevated raised surface and the rest with hover surfaces", async () => {
+  it("groups the eight settings pages in navigation order and keeps capability managers out", async () => {
     renderContent(null);
     const nav = await screen.findByRole("tablist", { name: "Settings" });
-    expect(nav).toHaveClass("gap-1");
-    const general = screen.getByRole("tab", { name: "General & appearance" });
-    const models = screen.getByRole("tab", { name: "Model connections" });
-    expect(general).toHaveClass("bg-surface-raised");
-    expect(models).not.toHaveClass("bg-surface-raised");
-    expect(models).toHaveClass("hover:bg-surface-hover");
+    const tabs = within(nav).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "General & appearance", "Status display", "Model connections", "Agent behavior",
+      "Research memory", "Web access", "Network access rules", "Compute resources",
+    ]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    for (const tab of tabs.slice(1)) expect(tab).toHaveAttribute("aria-selected", "false");
   });
 
-  it("renders the studio control-center sidebar chrome with distinct outline icons", async () => {
+  it("places the desktop close control inside the active panel header", async () => {
     renderContent(null);
-    const nav = await screen.findByRole("tablist", { name: "Settings" });
-    const aside = nav.closest("aside");
-    if (!aside) throw new Error("settings aside not found");
-    expect(aside).toHaveClass("flex-1", "px-3", "md:w-[248px]", "md:px-3.5", "md:py-5");
-    expect(screen.getByRole("heading", { name: "Settings" })).toHaveClass("font-semibold", "text-text");
-    const general = screen.getByRole("tab", { name: "General & appearance" });
-    expect(general).toHaveClass("h-11", "w-full", "rounded-card", "px-3", "md:h-9", "md:rounded-input", "md:gap-2.5");
-    expect(general).toHaveClass("bg-surface-raised", "text-text");
-    expect(screen.getByRole("tab", { name: "Agent Capabilities" })).toHaveClass("hover:bg-surface-hover");
-    expect(screen.getByRole("tab", { name: "Project environment" })).toBeInTheDocument();
-    // Every nav item uses a different outline icon (distinct svg content).
-    const icons = screen.getAllByRole("tab").map((tab) => tab.querySelector("svg")?.innerHTML ?? null);
-    expect(icons.every(Boolean)).toBe(true);
-    expect(new Set(icons).size).toBe(screen.getAllByRole("tab").length);
-  });
-
-  it("moves the close control into the content header, outside the sidebar", async () => {
-    renderContent(null);
-    const close = (await screen.findAllByLabelText("Close")).at(-1)!;
-    const header = close.closest("header");
-    if (!header) throw new Error("close button is not inside a header");
-    expect(header).toHaveClass("sticky", "top-0");
-    const aside = screen.getByRole("tablist", { name: "Settings" }).closest("aside");
-    expect(aside?.contains(close)).toBe(false);
-    // 32px circular close button in the sticky studio header.
-    expect(close).toHaveClass("h-8", "w-8", "rounded-full", "hover:bg-surface-hover");
+    const panel = await screen.findByRole("tabpanel");
+    const close = within(panel).getByRole("button", { name: "Close" });
+    expect(close.closest("header")).toContainElement(within(panel).getByRole("heading", { level: 1 }));
   });
 
   it("persists the selected conversation order and file-tree position", async () => {
@@ -172,6 +149,8 @@ describe("SettingsContent", () => {
     renderContent("/lab/project");
     await screen.findByRole("tablist", { name: "Settings" });
     expect(screen.getByText("This device")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Status display" }));
+    expect(screen.getByText("All projects")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Network access rules" }));
     expect(screen.getByText("All projects")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Compute resources" }));
@@ -186,69 +165,18 @@ describe("SettingsContent", () => {
     expect(screen.getByText("All projects")).toBeInTheDocument();
   });
 
-  it("shows separate Built-in, User and Project Skills sections inside Settings", async () => {
-    renderContent(null);
-    await screen.findByRole("tablist", { name: "Settings" });
-    fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
-    expect(await screen.findByRole("switch", { name: "Enable alpha" })).toBeChecked();
-    expect(screen.getByRole("heading", { name: "Built-in Skills" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "User Skills" })).toBeInTheDocument();
-    expect(screen.queryByText("Analyze alpha data")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show details for alpha" }));
-    expect(screen.getByText("Analyze alpha data")).toBeVisible();
-    expect(screen.getByRole("button", { name: "View alpha" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Delete alpha" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Scientific Environment")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Project Skills" })).toBeInTheDocument();
-  });
-
-  it("uses Core capabilities and links to MCP without obsolete extension requests", async () => {
-    renderContent(null);
-    expect(screen.queryByRole("tab", { name: "Extensions" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent Capabilities" }));
-    expect(await screen.findByText(/no Pi extension installation is required/)).toBeInTheDocument();
-    expect(screen.queryByText("Installed Extensions")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Manage MCP connectors" }));
-    await waitFor(() => expect(screen.getByRole("tab", { name: "MCP connectors" })).toHaveAttribute("aria-selected", "true"));
-    await waitFor(() => expect(screen.getByRole("tab", { name: "MCP connectors" })).toHaveFocus());
-    const requests = fetchMock.mock.calls.map(([url]) => String(url));
-    expect(requests.some((url) => /extensions|web-access|agent-profiles|settings\/config/.test(url))).toBe(false);
-  });
-
-  it("describes Core capabilities consistently in Chinese", async () => {
-    await i18n.changeLanguage("zh-Hans");
-    try {
-      renderContent(null);
-      fireEvent.click(await screen.findByRole("tab", { name: "智能体能力" }));
-      expect(await screen.findByText(/无需安装 Pi 扩展/)).toBeInTheDocument();
-      expect(screen.queryByText("已安装扩展")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "管理 MCP 连接器" })).toBeInTheDocument();
-    } finally { await i18n.changeLanguage("en"); }
-  });
-
-  it("lists workspace subagent files without unsupported mutation controls", async () => {
-    renderContent("/lab/project");
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent Capabilities" }));
-    expect(await screen.findByText("reviewer")).toBeInTheDocument();
-    expect(screen.getByText(".pi/agents/reviewer.md")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "New subagent" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Fork parent")).not.toBeInTheDocument();
-  });
-
   it("supports arrow-key navigation between tabs", async () => {
     renderContent(null);
     const nav = await screen.findByRole("tablist", { name: "Settings" });
     const general = screen.getByRole("tab", { name: "General & appearance" });
     general.focus();
     fireEvent.keyDown(nav, { key: "ArrowDown" });
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Model connections" })).toHaveAttribute("aria-selected", "true"));
-    // Keyboard navigation moves focus into the newly activated tab.
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Model connections" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Status display" })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Status display" })).toHaveFocus());
     fireEvent.keyDown(nav, { key: "End" });
     await waitFor(() => expect(screen.getByRole("tab", { name: "Compute resources" })).toHaveAttribute("aria-selected", "true"));
     fireEvent.keyDown(nav, { key: "ArrowUp" });
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Project environment" })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Network access rules" })).toHaveAttribute("aria-selected", "true"));
     fireEvent.keyDown(nav, { key: "Home" });
     await waitFor(() => expect(screen.getByRole("tab", { name: "General & appearance" })).toHaveAttribute("aria-selected", "true"));
   });
@@ -267,7 +195,7 @@ describe("SettingsContent", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Agent behavior" }));
     expect(await screen.findByText("Context Management")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Default model for new conversations" })).toBeInTheDocument();
-    expect(screen.getByText(/Defaults apply to new conversations/)).toBeInTheDocument();
+    expect(screen.getByText(/existing chat in its composer/)).toBeInTheDocument();
     expect(screen.queryByText(/Configured model defaults/)).not.toBeInTheDocument();
   });
   it("uses a single keyboard tab stop in the navigation and links Agent to model connections", async () => {
@@ -301,7 +229,7 @@ describe("SettingsContent", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("keeps General and Skills usable while model configuration is delayed", async () => {
+  it("keeps General usable while model configuration is delayed", async () => {
     let resolveModel!: (response: Response) => void;
     const modelResponse = new Promise<Response>((resolve) => { resolveModel = resolve; });
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init: RequestInit = {}) => String(input) === "/api/model-config" ? modelResponse : defaultFetch(String(input), init));
@@ -314,8 +242,6 @@ describe("SettingsContent", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dark" }));
     expect(useUiStore.getState().theme).toBe("dark");
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
-    expect(await screen.findByRole("switch", { name: "Enable alpha" })).toBeChecked();
     await act(async () => resolveModel(jsonResponse(nativeSnapshot)));
   });
 

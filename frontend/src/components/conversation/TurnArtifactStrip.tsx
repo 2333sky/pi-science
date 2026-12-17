@@ -1,16 +1,13 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { File, FileText, FileSpreadsheet, FileImage, FileCode2, NotebookPen, ChevronDown, ChevronUp, ArrowUpRight, LocateFixed } from "lucide-react";
-import { previewUrl, probeLargeFile, readArtifact } from "../../lib/files";
+import { File, FileText, FileSpreadsheet, FileImage, FileCode2, NotebookPen, ArrowUpRight, LocateFixed } from "lucide-react";
+import { previewUrl, probeLargeFile, readArtifact, revealWorkspaceFile } from "../../lib/files";
 import { extractArtifactRefs, fileInspectorForPath, normalizeArtifactPath } from "../../lib/artifacts";
 import { useUiStore } from "../../lib/ui";
 import type { TurnArtifactItem } from "../../types/thread";
 import { codeSnippet, markdownSnippet, parseCsvSnippet, parseTsvSnippet, type CsvSnippet } from "../../lib/conversation/turn-artifact-snippet";
-import { MarkdownViewer } from "../markdown-viewer/MarkdownViewer";
 import { MoleculeThumb } from "./MoleculeThumb";
-import { revealWorkspaceFile } from "../../lib/files";
 
-const MAX_VISIBLE = 6;
 const SNIPPET_BYTES = 8192;
 const MAX_REFERENCED_REFS = 50;
 const REFERENCE_PROBE_CONCURRENCY = 6;
@@ -21,7 +18,7 @@ const PREVIEW_HEIGHT = "h-[55px]";
  *  opacities because theme tokens are CSS variables (opacity modifiers are
  *  no-ops); the focus ring is the Claude Science blue with the inset ring kept. */
 const CARD =
-  "group relative flex w-[128px] shrink-0 flex-col overflow-hidden rounded-card bg-surface-raised text-left ring-1 ring-inset ring-black/[0.06] shadow-sm transition-[box-shadow,transform] duration-fast ease-standard hover:-translate-y-px hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent dark:ring-white/[0.08]";
+  "group relative flex w-[128px] shrink-0 flex-col overflow-hidden rounded-card bg-surface-raised text-left ring-1 ring-inset ring-black/[0.06] hover:ring-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent dark:ring-white/[0.08]";
 const FILENAME_BAR = "flex h-[25px] min-w-0 items-center gap-0.5 pl-2 pr-7";
 
 function artifactContentKey(item: TurnArtifactItem): string | number | undefined {
@@ -58,6 +55,7 @@ function snippetKindFor(item: TurnArtifactItem): "table" | "markdown" | "code" |
   const ext = item.path.split(".").pop()?.toLowerCase() ?? "";
   if (item.kind === "table") return ext === "csv" || ext === "tsv" ? "table" : null;
   if (item.kind === "code" || item.kind === "notebook") return "code";
+  if (item.kind === "markdown") return "markdown";
   if (item.kind === "text") return ext === "md" ? "markdown" : "code";
   if (item.kind === "structure") return "structure";
   return null;
@@ -70,8 +68,8 @@ function FilenameLabel({ filename }: { filename: string }) {
   const ext = dot > 0 ? filename.slice(dot) : "";
   return (
     <>
-      <span className="min-w-0 truncate text-[10.5px] font-medium text-text">{base}</span>
-      {ext && <span className="shrink-0 text-[10.5px] font-medium text-muted">{ext}</span>}
+      <span className="min-w-0 truncate text-xs font-medium text-text">{base}</span>
+      {ext && <span className="shrink-0 text-xs font-medium text-muted">{ext}</span>}
     </>
   );
 }
@@ -265,19 +263,11 @@ function SnippetCard({ item, cwd }: { item: TurnArtifactItem; cwd?: string }) {
     body = <TableSummary data={data} />;
   } else if (snippetKindFor(item) === "markdown") {
     const excerpt = markdownSnippet(snippet.text);
-    body = (
-      <div className="overflow-hidden text-[10px] leading-snug text-muted">
-        <MarkdownViewer
-          variant="chat"
-          codeChrome={false}
-          resourceContext={cwd ? { cwd, documentPath: item.path } : undefined}
-          className="text-[10px] leading-snug [&_p]:my-1 [&_h1]:mb-1 [&_h1]:mt-0 [&_h2]:mb-1 [&_h2]:mt-0 [&_h3]:mb-1 [&_h3]:mt-0 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-1 [&_table]:my-1 [&_code]:text-[9px]"
-        >
-          {excerpt.markdown}
-        </MarkdownViewer>
-        {excerpt.truncated && <span className="text-[8px] text-muted">…</span>}
-      </div>
-    );
+    // A thumbnail lives inside a button. Keep it inert and never fetch
+    // embedded images or create nested links, tables and citation controls.
+    body = <div aria-hidden className="line-clamp-3 whitespace-pre-line text-xs leading-tight text-muted">
+      {excerpt.markdown.replace(/^#{1,6}\s+/gm, "")}{excerpt.truncated && "…"}
+    </div>;
   } else {
     const excerpt = codeSnippet(snippet.text, 4);
     body = (
@@ -312,7 +302,7 @@ function SnippetCard({ item, cwd }: { item: TurnArtifactItem; cwd?: string }) {
   </ArtifactCardActions>;
 }
 
-function ArtifactMiniCard({ item, cwd }: { item: TurnArtifactItem; cwd?: string }) {
+export function ArtifactMiniCard({ item, cwd }: { item: TurnArtifactItem; cwd?: string }) {
   const openInspector = useUiStore((state) => state.openInspector);
   const filename = item.path.split("/").pop() ?? item.path;
   const Icon = fileIcon(item.kind);
@@ -360,51 +350,6 @@ function ArtifactMiniCard({ item, cwd }: { item: TurnArtifactItem; cwd?: string 
   return <IconCard item={item} cwd={cwd} Icon={Icon} />;
 }
 
-/** Compact strip of files a turn produced, shown after the final assistant
- *  message (Claude Science style). Clicking a card opens the file in the
- *  right-side inspector. */
-export function TurnArtifactStrip({ artifacts, cwd, heading = "generated" }: { artifacts: TurnArtifactItem[]; cwd?: string; heading?: "generated" | "referenced" }) {
-  const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const stableArtifacts = useMemo(() => latestArtifactVersions(artifacts), [artifacts]);
-  const visible = useMemo(() => (expanded ? stableArtifacts : stableArtifacts.slice(0, MAX_VISIBLE)), [stableArtifacts, expanded]);
-  const extra = stableArtifacts.length - visible.length;
-  const headingId = useId();
-
-  if (!stableArtifacts.length) return null;
-
-  const headingLabel = heading === "referenced" ? t("conversation.referencedFilesLabel", { count: stableArtifacts.length }) : t("conversation.generatedFilesLabel", { count: stableArtifacts.length });
-  return (
-    <section aria-labelledby={headingId} className="mt-3.5">
-      <div id={headingId} className="mb-1.5 text-[10.5px] font-medium tracking-[0.02em] text-muted">
-        {headingLabel}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {visible.map((item) => <ArtifactMiniCard key={item.artifactId ?? item.path} item={item} cwd={cwd} />)}
-        {extra > 0 && (
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            className="flex w-[128px] shrink-0 flex-col items-center justify-center gap-1 rounded-[12px] border border-dashed border-border bg-surface px-2 py-2 text-[10px] text-muted transition-colors hover:border-accent hover:text-text"
-          >
-            <span className="text-xs font-medium">+{extra}</span>
-            <span className="flex items-center gap-0.5"><ChevronDown size={12} aria-hidden />{t("conversation.more")}</span>
-          </button>
-        )}
-        {expanded && (
-          <button
-            type="button"
-            onClick={() => setExpanded(false)}
-            className="flex w-[128px] shrink-0 flex-col items-center justify-center gap-1 rounded-[12px] border border-dashed border-border bg-surface px-2 py-2 text-[10px] text-muted transition-colors hover:border-accent hover:text-text"
-          >
-            <span className="flex items-center gap-0.5"><ChevronUp size={12} aria-hidden />{t("conversation.collapse")}</span>
-          </button>
-        )}
-      </div>
-    </section>
-  );
-}
-
 /** Keep the card identity stable while an artifact advances to a newer
  * immutable version. Stale/replayed versions cannot create duplicate cards. */
 export function latestArtifactVersions(artifacts: TurnArtifactItem[]): TurnArtifactItem[] {
@@ -431,28 +376,30 @@ export function latestArtifactVersions(artifacts: TurnArtifactItem[]): TurnArtif
  * Referenced cards are intentionally metadata-only: model-authored paths may
  * trigger a bounded existence probe, but content is not read or served until
  * the user explicitly opens the inspector. */
-export function ReferencedArtifactStrip({ text, cwd, exclude = [] }: { text: string; cwd?: string; exclude?: string[] }) {
+export function useReferencedArtifacts(text: string, cwd: string | undefined, exclude: string[]) {
   const excludeKey = exclude.join("\0");
-  const refs = useMemo(() => {
+  const candidates = useMemo(() => {
     const skipped = new Set(excludeKey ? excludeKey.split("\0").map(normalizeArtifactPath) : []);
     // Absolute paths in model prose (`<cwd>/figures/a.png`) must become
     // workspace-relative before probing: the probe route rejects absolute
     // paths, which silently dropped the referenced-file card.
-    return extractArtifactRefs(text, cwd)
+    return [...new Set(extractArtifactRefs(text, cwd)
       .map(normalizeArtifactPath)
-      .filter((path) => !skipped.has(path))
-      .slice(0, MAX_REFERENCED_REFS);
+      .filter((path) => !skipped.has(path)))];
   }, [cwd, excludeKey, text]);
-  const [items, setItems] = useState<TurnArtifactItem[]>([]);
+  const refs = useMemo(() => candidates.slice(0, MAX_REFERENCED_REFS), [candidates]);
+  const [result, setResult] = useState<{ refs: string[]; items: TurnArtifactItem[]; failed: number }>();
   useEffect(() => {
-    if (!cwd || refs.length === 0) { setItems([]); return; }
+    if (!cwd || !refs.length) return;
+    let failed = 0;
     let cancelled = false;
     void (async () => {
       const resolved: Array<TurnArtifactItem | null> = [];
       for (let index = 0; index < refs.length; index += REFERENCE_PROBE_CONCURRENCY) {
         const batch = refs.slice(index, index + REFERENCE_PROBE_CONCURRENCY);
         const batchItems = await Promise.all(batch.map(async (path) => {
-          const probe = await probeLargeFile(path, "workspace", cwd);
+          const probe = await probeLargeFile(path, "workspace", cwd).catch(() => null);
+          if (!probe) failed++;
           if (!probe || probe.is_dir === true) return null;
           const size = Number(probe.size_bytes ?? probe.size ?? 0);
           return { path, kind: "file", mime: "application/octet-stream", size: Number.isFinite(size) ? size : 0 };
@@ -460,15 +407,15 @@ export function ReferencedArtifactStrip({ text, cwd, exclude = [] }: { text: str
         resolved.push(...batchItems);
         if (cancelled) return;
       }
-      if (!cancelled) setItems(resolved.filter((item): item is TurnArtifactItem => item !== null));
+      if (!cancelled) setResult({ refs, failed, items: resolved.filter((item): item is TurnArtifactItem => item !== null) });
     })();
     return () => { cancelled = true; };
   }, [cwd, refs]);
-  return <TurnArtifactStrip artifacts={items} cwd={cwd} heading="referenced" />;
-}
-
-/** Render helper for ConversationBlocks: nothing to prepare here, keeps the
- *  strip dumb and stateless at the block level. */
-export function renderArtifactSummary(block: { artifacts: TurnArtifactItem[]; kind: string }, cwd?: string) {
-  return <TurnArtifactStrip artifacts={block.artifacts} cwd={cwd} />;
+  const current = result?.refs === refs ? result : undefined;
+  return {
+    items: current?.items ?? [],
+    loading: Boolean(cwd && refs.length && !current),
+    failed: cwd ? current?.failed : refs.length,
+    truncated: candidates.length > MAX_REFERENCED_REFS,
+  };
 }

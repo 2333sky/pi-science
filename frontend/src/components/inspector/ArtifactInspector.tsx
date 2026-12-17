@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { LazyTablePreview } from "./table-preview-loader";
+import { Suspense, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Download, X } from "lucide-react";
 import type { ArtifactInspector as ArtifactInspectorT, ArtifactTab } from "../../types/thread";
 import { useScrollMemory } from "@/lib/ui";
@@ -53,11 +54,19 @@ export function ArtifactInspector({
   const scrollRef = useRef<HTMLDivElement>(null);
   const onScroll = useScrollMemory(scrollRef, `artifact:${data.title}:${tab}`);
 
+  // The Markdown table action normalizes embedded tabs and line breaks in
+  // every cell, so delimiters here always separate cells and rows.
+  const table = useMemo(() => {
+    if (!data.inlineTable) return null;
+    const [columns, ...rows] = content.code.split("\n").map(line => line.split("\t"));
+    return { columns, rows, truncated: false };
+  }, [content.code, data.inlineTable]);
+
   return (
     <div className="flex h-full flex-col">
       <FileToolbar>
         {!compactHeader && <span className="min-w-0 truncate text-sm font-medium text-text">{data.title}</span>}
-        {data.versions.length > 1 ? (
+        {table ? null : data.versions.length > 1 ? (
           <DropdownMenu menuWidth={172} renderTrigger={(props) => (
             <button {...props} type="button" aria-label={t("inspector.artifactVersion", { version: activeLabel })}
               className="preview-action max-w-[50%] px-2">
@@ -72,12 +81,15 @@ export function ArtifactInspector({
           </DropdownMenu>
         ) : <span className="min-w-0 truncate text-ui-caption text-muted">{activeLabel}</span>}
         <div className="min-w-0 flex-1" />
-        <IconButton icon={Download} label={t("artifact.downloadScript")} className="preview-touch-control"
+        <IconButton icon={Download} label={t(table ? "conversation.exportTable" : "artifact.downloadScript")} className="preview-touch-control"
           onClick={() => void saveTextWithFeedback(content.code, scriptName)} />
         {controls}
         {!compactHeader && <IconButton icon={X} label={t("common.close")} onClick={onClose} />}
       </FileToolbar>
 
+      {table ? <div className="min-h-0 flex-1 overflow-auto"><Suspense fallback={<div role="status">{t("filePreview.loading")}</div>}>
+        <LazyTablePreview table={table} />
+      </Suspense></div> : <>
       <nav className="flex items-center gap-4 overflow-x-auto border-b border-border px-4">
         {TABS.map(({ id, labelKey }) => (
           <button
@@ -138,6 +150,7 @@ export function ArtifactInspector({
             <div className="text-sm text-muted">{`Review not passed (${activeLabel})`}</div>
           ))}
       </div>
+      </>}
     </div>
   );
 }

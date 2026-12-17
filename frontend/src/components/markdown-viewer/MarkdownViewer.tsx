@@ -1,7 +1,9 @@
 import { isValidElement, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { remarkCitations } from "@/lib/citations/remark-citations";
+import { bibliographyEntries, identifierFromUrl } from "@/lib/citations";
+import { useBibliography } from "./CitationNumbering";
 import { CitationRef } from "./CitationRef";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -13,9 +15,11 @@ import { fenceLanguage, runnableLanguage } from "@/lib/conversation";
 import { notebookRuntime, type CellResult } from "@/lib/notebook";
 import { RunnableCodeBlock } from "../conversation/RunnableCodeBlock";
 import { CodeViewer } from "../code-viewer/CodeViewer";
+import { ResearchTable } from "./ResearchTable";
 import { CodeBlockFrame } from "./CodeBlockFrame";
 import { normalizeArtifactPath, pinnedFileInspector } from "@/lib/artifacts";
 import type { PublishedReference } from "@/lib/artifacts/artifact-versions";
+import { previewUrl } from "@/lib/files";
 import { resolveMarkdownResource, type MarkdownResourceContext } from "@/lib/files/markdown-resources";
 import { useUiStore } from "@/lib/ui";
 import {
@@ -32,7 +36,43 @@ export type { MarkdownRenderMode } from "./streaming-markdown";
 type Variant = "chat" | "document" | "inspector";
 
 const REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkMath, remarkCitations];
-const REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeKatex, { throwOnError: false }]];
+type HtmlElement = NonNullable<ExtraProps["node"]>;
+const tableSources = new WeakMap<HtmlElement, string>();
+
+function cellText(node: HtmlElement["children"][number]): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element") return "";
+  if (node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.tagName === "br") return " ";
+  const text = node.children.map(cellText).join("");
+  const classes = node.properties.className;
+  if (node.tagName === "code" && Array.isArray(classes)) {
+    if (classes.includes("math-inline")) return "$" + text + "$";
+    if (classes.includes("math-display")) return "$$" + text + "$$";
+  }
+  return text;
+}
+
+function captureTableSources() {
+  function visit(parent: { children: HtmlElement["children"] }) {
+    for (const node of parent.children) {
+      if (node.type !== "element") continue;
+      if (node.tagName !== "table") {
+        visit(node);
+        continue;
+      }
+      // Capture cells before KaTeX expands formulas and React adds controls.
+      const rows = node.children.flatMap(group => group.type === "element" ? group.children : []);
+      const tsv = rows.flatMap(row => row.type === "element" && row.tagName === "tr" ? [
+        row.children.filter(cell => cell.type === "element").map(cell => cellText(cell).replace(/[\t\r\n]+/g, " ").trim()).join("\t"),
+      ] : []).join("\n");
+      tableSources.set(node, tsv);
+    }
+  }
+  return visit;
+}
+
+const REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [captureTableSources, [rehypeKatex, { throwOnError: false }]];
 
 type MarkdownRendererProps = {
   value: string;
@@ -56,23 +96,23 @@ const MemoizedMarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownR
 
 const STYLES: Record<Variant, Record<string, string>> = {
   chat: {
-    root: "text-[15px] leading-[1.65] text-text",
-    p: "my-2 first:mt-0 last:mb-0",
+    root: "conversation-prose text-text",
+    p: "my-[var(--conversation-paragraph-gap)] first:mt-0 last:mb-0",
     a: "text-link underline underline-offset-2 [overflow-wrap:anywhere]",
     code: "rounded bg-surface-selected px-1 py-0.5 font-mono text-[13px] text-text [overflow-wrap:anywhere]",
     pre: "overflow-x-auto p-3 font-mono text-[13px] leading-5 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-text",
     ul: "my-2 ml-5 list-disc space-y-1",
     ol: "my-2 ml-5 list-decimal space-y-1",
-    h1: "mb-3 mt-5 text-2xl font-semibold first:mt-0",
-    h2: "mb-2 mt-5 text-xl font-semibold first:mt-0",
-    h3: "mb-2 mt-4 text-lg font-semibold first:mt-0",
+    h1: "mb-3 mt-[var(--conversation-section-gap)] text-[1.625em] leading-snug font-semibold first:mt-0",
+    h2: "mb-3 mt-[var(--conversation-section-gap)] text-[1.375em] leading-snug font-semibold first:mt-0",
+    h3: "mb-3 mt-[var(--conversation-section-gap)] text-[1.125em] leading-snug font-semibold first:mt-0",
     h4: "mb-1.5 mt-3 text-base font-semibold first:mt-0",
     h5: "mb-1 mt-3 text-sm font-semibold first:mt-0",
     h6: "mb-1 mt-3 text-xs font-semibold uppercase tracking-wide first:mt-0",
     blockquote: "my-2.5 border-l-2 border-accent/45 pl-3.5 text-muted",
     hr: "my-4 border-faint",
     table: "w-full border-collapse text-sm tabular-nums",
-    th: "border-y border-border px-3 py-2 text-left text-ui-caption font-semibold text-text",
+    th: "border-y border-border bg-surface-2 px-3 py-2 text-left text-ui-caption font-semibold text-text",
     td: "border-b border-faint px-3 py-2",
   },
   inspector: {
@@ -323,7 +363,7 @@ function MathBlock({ children, variant }: { children?: React.ReactNode; variant:
     }
   };
   return (
-    <div className="katex-display group relative my-4 overflow-x-auto overflow-y-hidden pt-7">
+    <div tabIndex={0} className="katex-display group relative my-4 overflow-x-auto overflow-y-hidden pt-7">
       <button
         type="button"
         onClick={() => void copy()}
@@ -448,6 +488,7 @@ export function MarkdownViewer({
   pinnedReferences?: ReadonlyMap<string, PublishedReference>;
 }) {
   const s = STYLES[variant];
+  const bibliographyNumbering = useBibliography()?.numbering;
   const cwd = codeRunner?.cwd;
   const sessionId = codeRunner?.sessionId;
   const onOpenRun = codeRunner?.onOpenRun;
@@ -462,6 +503,12 @@ export function MarkdownViewer({
     () => normalizeMathInput(prepared.text, prepared.codeRanges),
     [prepared],
   );
+  const bibliographyNumbers = useMemo(() => {
+    if (!bibliographyNumbering) return undefined;
+    return new Map(bibliographyEntries(renderedValue, bibliographyNumbering)
+      .filter(entry => entry.listItem)
+      .map(entry => [entry.start, entry.number]));
+  }, [bibliographyNumbering, renderedValue]);
   const fenceIdentities = useStableFenceIdentities(renderedValue);
   const [codeExecutions, setCodeExecutions] = useState<Record<string, CodeExecution>>({});
   const inFlightExecutions = useRef(new Set<string>());
@@ -564,13 +611,19 @@ export function MarkdownViewer({
           </span>
         );
       }
+      if (resolved.kind === "workspace") {
+        const pin = pinnedReferences?.get(normalizeArtifactPath(resolved.path));
+        if (pin?.sha256) return <ResourceImage src={previewUrl(resolved.path, context.root, context.cwd, pin.sha256)} alt={alt} />;
+      }
       return <ResourceImage src={resolved.url} alt={alt} />;
     },
     a: ({ children, href: rawHref, node }) => {
       const href = rawHref ?? "";
       // Citation links (bare DOIs/arXiv ids lifted by remarkCitations) keep
       // their text and gain a verified-evidence hover from cached snapshots.
-      const citationKey = (node?.properties as { dataCitation?: string } | undefined)?.dataCitation;
+      const bibliographySource = bibliographyNumbering && identifierFromUrl(href);
+      const citationKey = (node?.properties as { dataCitation?: string } | undefined)?.dataCitation
+        ?? (bibliographySource ? `${bibliographySource.kind}:${bibliographySource.requested_id}` : undefined);
       if (citationKey) return <CitationRef href={href} citationKey={citationKey}>{children}</CitationRef>;
       if (context && FILE_HREF.test(href)) {
         return (
@@ -640,7 +693,17 @@ export function MarkdownViewer({
     },
     ul: ({ children }) => <ul className={s.ul}>{children}</ul>,
     ol: ({ children }) => <ol className={s.ol}>{children}</ol>,
-    li: ({ children }) => <li>{children}</li>,
+    li: ({ children, node }) => {
+      const start = node?.position?.start.offset;
+      const number = start === undefined ? undefined : bibliographyNumbers?.get(start);
+      if (number === undefined) return <li>{children}</li>;
+      return <li className="list-none">
+        <div className="flex items-baseline gap-1.5">
+          <span className="shrink-0 font-mono text-muted">[{number}]</span>
+          <div className="min-w-0">{children}</div>
+        </div>
+      </li>;
+    },
     h1: ({ children }) => <h1 className={s.h1}>{children}</h1>,
     h2: ({ children }) => <h2 className={s.h2}>{children}</h2>,
     h3: ({ children }) => <h3 className={s.h3}>{children}</h3>,
@@ -649,14 +712,14 @@ export function MarkdownViewer({
     h6: ({ children }) => <h6 className={s.h6}>{children}</h6>,
     blockquote: ({ children }) => <blockquote className={s.blockquote}>{children}</blockquote>,
     hr: () => <hr className={s.hr} />,
-    table: ({ children }) => (
-      <div className={cn("my-4 overflow-x-auto", variant === "chat" && "[&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-surface/70 [&_tbody_tr:last-child_td]:border-b-border")}>
+    table: ({ children, node }) => variant === "chat" && codeChrome !== false && node ? <ResearchTable tsv={tableSources.get(node) ?? ""}><table className={s.table}>{children}</table></ResearchTable> : (
+      <div className="my-4 overflow-x-auto">
         <table className={s.table}>{children}</table>
       </div>
     ),
     th: ({ children, style }) => <th className={s.th} style={style}>{children}</th>,
-    td: ({ children, style }) => <td className={s.td} style={style}>{children}</td>,
-  }), [closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, runCode, s, sessionId, t, textScale, variant]);
+    td: ({ children, style }) => <td className={cn(s.td, variant === "chat" && /^[+−-]?\d[\d,.]*(?:e[+-]?\d+)?%?$/i.test(reactText(children).trim()) && "text-right")} style={style}>{children}</td>,
+  }), [bibliographyNumbering, bibliographyNumbers, closeCodeResult, codeChrome, codeExecutions, context, cwd, fenceIdentities, handleFileLink, onOpenRun, pinnedReferences, runCode, s, sessionId, t, textScale, variant]);
   return (
     <div className={cn(s.root, className)} style={variant === "inspector" ? { fontSize: 15 * textScale } : undefined}>
       <MemoizedMarkdownRenderer value={renderedValue} components={components} renderMode={mode} />

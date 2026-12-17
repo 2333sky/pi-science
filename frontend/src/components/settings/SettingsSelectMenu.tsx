@@ -10,10 +10,11 @@ import { cn } from "../../lib/ui";
 export interface SettingsSelectOption {
   value: string;
   label: string;
+  triggerLabel?: string;
   hint?: string;
 }
 
-type SettingsSelectVariant = "row" | "field" | "compact";
+type SettingsSelectVariant = "row" | "field" | "compact" | "settings";
 
 /** Design cap for the menu; Astryx clamps further to the available viewport space. */
 const MENU_MAX_BLOCK = 22 * 16;
@@ -30,6 +31,7 @@ const TRIGGER_CLASSES: Record<SettingsSelectVariant, string> = {
   row: TRIGGER_ROW,
   field: TRIGGER_FIELD,
   compact: TRIGGER_COMPACT,
+  settings: "settings-field border-0 text-left hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent aria-expanded:bg-surface-hover",
 };
 
 /** Select menu backed by Astryx DropdownMenu and DropdownMenuRadioGroup/RadioItem.
@@ -44,6 +46,7 @@ export function SettingsSelectMenu({
   disabled = false,
   variant = "row",
   align,
+  desktopValueAlign = "end",
   autoFocus = false,
   searchable = false,
   maxVisibleOptions,
@@ -62,6 +65,7 @@ export function SettingsSelectMenu({
   disabled?: boolean;
   variant?: SettingsSelectVariant;
   align?: "start" | "center" | "end";
+  desktopValueAlign?: "start" | "end";
   autoFocus?: boolean;
   searchable?: boolean;
   maxVisibleOptions?: number;
@@ -86,9 +90,11 @@ export function SettingsSelectMenu({
     })),
   }), [options]);
   const selected = index.byValue.get(value);
-  const display = selected?.label ?? placeholder ?? value;
+  const label = selected?.label ?? placeholder ?? value;
   const normalizedQuery = useDeferredValue(query.trim().toLowerCase());
   const isOpen = open && !disabled;
+  const isSettings = variant === "settings";
+  const alignValueToEnd = isSettings && desktopValueAlign === "end";
 
   const results = useMemo(() => {
     const matches: SettingsSelectOption[] = [];
@@ -182,6 +188,7 @@ export function SettingsSelectMenu({
       footer={moreFooter}
       className={cn(
         "settings-select-menu",
+        isSettings && "settings-select-surface",
         searchable && "settings-select-searchable",
         contentClassName,
       )}
@@ -189,12 +196,12 @@ export function SettingsSelectMenu({
         <button
           {...triggerProps}
           type="button"
-          aria-label={`${ariaLabel}: ${display}`}
+          aria-label={`${ariaLabel}: ${label}`}
           disabled={disabled}
           autoFocus={autoFocus}
-          className={cn(TRIGGER_BASE, TRIGGER_CLASSES[variant], className)}
+          className={cn(TRIGGER_BASE, TRIGGER_CLASSES[variant], alignValueToEnd && "md:text-end", className)}
         >
-          <span className="min-w-0 flex-1 truncate">{display}</span>
+          <span className="min-w-0 flex-1 truncate">{selected?.triggerLabel ?? label}</span>
           <ChevronDown
             size={14}
             className={cn(
@@ -222,12 +229,12 @@ export function SettingsSelectMenu({
                 <DropdownMenuRadioItem
                   key={option.value}
                   value={option.value}
-                  label={<span className="block whitespace-normal [overflow-wrap:anywhere]">{option.label}</span>}
+                  label={<span className={cn("block whitespace-normal [overflow-wrap:anywhere]", alignValueToEnd && "md:text-end")}>{option.label}</span>}
                   endContent={
-                    option.hint || checked ? (
+                    option.hint || checked || alignValueToEnd ? (
                       <span className="settings-select-end flex min-w-0 shrink items-center gap-2" aria-hidden="true">
                         {option.hint && <span className="max-w-[9rem] min-w-0 whitespace-normal font-mono text-ui-caption text-muted [overflow-wrap:anywhere]">{option.hint}</span>}
-                        {checked && <Check size={14} strokeWidth={2.25} className="shrink-0 text-accent" />}
+                        {(checked || alignValueToEnd) && <Check size={14} strokeWidth={2.25} className={cn("shrink-0 text-accent", !checked && "invisible hidden md:block")} />}
                       </span>
                     ) : undefined
                   }

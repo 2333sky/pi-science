@@ -124,9 +124,11 @@ export function inspectorTabId(data: Inspector): string {
     case "pdf":
       return JSON.stringify([data.variant, data.path ?? data.filename ?? ""]);
     case "artifact":
+      if (data.inlineTable) return JSON.stringify([data.variant, "table", data.activeVersion]);
       return JSON.stringify([data.variant, data.filename]);
     case "notebook":
       return JSON.stringify([data.variant, data.notebookId]);
+    case "workbench": return JSON.stringify([data.variant,data.cwd]);
     case "notebook-panel":
       return data.variant;
   }
@@ -139,22 +141,28 @@ export function resolveSystemTheme(): "light" | "dark" {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-// Attached once per app lifetime; the handler re-checks the store's current
-// theme, so switching away from "system" silently stops the follow behavior.
-let themeMedia: MediaQueryList | null = null;
-function attachThemeListener() {
-  if (themeMedia || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+export function subscribeSystemTheme(onChange: () => void) {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
   const media = window.matchMedia("(prefers-color-scheme: dark)");
-  if (!media) return;
-  themeMedia = media;
-  const onChange = () => {
+  if (typeof media.addEventListener === "function") {
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }
+  media.addListener(onChange);
+  return () => media.removeListener(onChange);
+}
+
+// Attached once per app lifetime so the document also follows the OS when
+// rendered outside the provider (for example, while an app route loads).
+let themeListenerAttached = false;
+function attachThemeListener() {
+  if (themeListenerAttached || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+  themeListenerAttached = true;
+  subscribeSystemTheme(() => {
     if (useUiStore.getState().theme === "system") {
       document.documentElement.setAttribute("data-theme", resolveSystemTheme());
     }
-  };
-  // Modern engines use addEventListener; older Safari uses addListener.
-  if (typeof media.addEventListener === "function") media.addEventListener("change", onChange);
-  else if (typeof media.addListener === "function") media.addListener(onChange);
+  });
 }
 
 /** Apply a theme choice to the document. "system" tracks the OS scheme
@@ -308,7 +316,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     const id = inspectorTabId(data);
     const currentTabs = state.inspectorTabs;
     const existing = currentTabs.findIndex((tab) => tab.id === id);
-    const nextData = existing !== -1 && (state.inspectorEdits[id]?.dirty || state.inspectorEdits[id]?.saving) ? currentTabs[existing].data : data;
+    // Workbench entries carry add/open intents. The mounted workbench guards its own draft.
+    const nextData = data.variant!=="workbench" && existing !== -1 && (state.inspectorEdits[id]?.dirty || state.inspectorEdits[id]?.saving) ? currentTabs[existing].data : data;
     const inspectorTabs = existing === -1
       ? [...currentTabs, { id, data }]
       : currentTabs.map((tab, index) => index === existing ? { ...tab, data: nextData } : tab);

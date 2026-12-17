@@ -30,7 +30,9 @@ it("saves switches without resending or exposing a configured key", async () => 
   expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
   expect(screen.getByLabelText("API key")).toHaveValue("");
   fireEvent.click(checkbox);
-  await screen.findByText("Settings saved");
+  await waitFor(() => expect(checkbox).toBeEnabled());
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(screen.queryByText("Settings saved")).not.toBeInTheDocument();
   expect(writes).toEqual([{ search_enabled: false, fetch_enabled: true, provider: "brave" }]);
 });
 it("replaces and removes the selected provider key", async () => {
@@ -92,7 +94,7 @@ it("offers DeepSeek with Search/Fetch guidance and saves its own API key", async
   const provider = await screen.findByRole("button", { name: /^Search provider:/ });
   fireEvent.pointerDown(provider); fireEvent.click(provider);
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "DeepSeek" }));
-  expect(screen.getByText(/Uses DeepSeek Search and Fetch/)).toBeInTheDocument();
+  expect(screen.getByText(/limited to 128 Unicode characters/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "deepseek-fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "Update API key" }));
   await screen.findByText("Settings saved");

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { DropdownMenuDivider, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
-import { Copy, Download, ExternalLink, FilePlus, FolderPlus, Link2, Pencil, Trash2 } from "lucide-react";
+import {scienceKind} from "@pi-science/contracts/viewers";
+import { PanelsTopLeft, Copy, Download, ExternalLink, FilePlus, FolderPlus, Link2, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AnchoredDropdownMenu } from "../ui/overlays/AnchoredDropdownMenu";
 
@@ -14,8 +15,9 @@ export interface FileListEntry {
 
 export interface ContextPoint { x: number; y: number }
 
-export function FileContextMenu({ entry, referenced, point, onClose, onToggleReference, onCopy, onCopyAbsolutePath, onDownload, onReveal, onCreateFile, onCreateFolder, onRename, onDelete }: {
+export function FileContextMenu({ entry, onWorkbench, referenced, point, onClose, onToggleReference, onCopy, onCopyAbsolutePath, onDownload, onReveal, onCreateFile, onCreateFolder, onRename, onDelete }: {
   entry: FileListEntry;
+  onWorkbench?:()=>void;
   referenced: boolean;
   point: ContextPoint;
   onClose: () => void;
@@ -82,6 +84,7 @@ export function FileContextMenu({ entry, referenced, point, onClose, onToggleRef
         menuMaxHeight={480}
         onClose={() => onClose()}
       >
+        {onWorkbench&&!entry.isDir&&(scienceKind(entry.name)||/\.(fasta|fa|faa|fna)$/i.test(entry.name))&&<DropdownMenuItem icon={<PanelsTopLeft size={14}/>} label={t("science.add")} onClick={onWorkbench}/>}
         {onCreateFile && <DropdownMenuItem icon={<FilePlus size={14} />} label={t("files.newFile")} onClick={onCreateFile} />}
         {onCreateFolder && <DropdownMenuItem icon={<FolderPlus size={14} />} label={t("files.newFolder")} onClick={onCreateFolder} />}
         {hasCreateActions && <DropdownMenuDivider />}

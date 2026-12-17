@@ -1,55 +1,59 @@
 import type { ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { ArrowLeft } from "lucide-react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "../../lib/ui";
-import { useRuntimeStore } from "../../lib/agent-runtime";
-import { readLastConversation } from "../../lib/conversation/last-conversation";
+import { useResearchReturnTarget, type ResearchNavigationState } from "../sidebar/workspace-navigation";
 
-export function BackToConversationLink({ to: destination, state }: { to?: string; state?: { workspaceReferenceSource: string } } = {}) {
+export function BackToConversationLink({ to: destination, state }: { to?: string; state?: ResearchNavigationState } = {}) {
   const { t } = useTranslation();
   const { cwd = "" } = useParams<{ cwd: string }>();
-  const location = useLocation();
-  const runtimeSessionId = useRuntimeStore(state => state.cwd === cwd ? state.activeSessionId : null);
-  const searchParams = new URLSearchParams(location.search);
-  const querySessionId = searchParams.get("session_id");
-  const targetsNewConversation = searchParams.get("conversation") === "new";
-  const sessionId = querySessionId || runtimeSessionId || readLastConversation(cwd);
-  const root = `/workspace/${encodeURIComponent(cwd)}`;
-  const to = destination ?? (targetsNewConversation ? `${root}/new` : sessionId ? `${root}/session/${encodeURIComponent(sessionId)}` : root);
-  return <Link to={to} state={state} className="mb-2 inline-flex min-h-8 items-center gap-1.5 rounded-input pr-2 text-sm font-medium text-accent hover:bg-surface-2"><ArrowLeft size={15} />{t("conversation.backToConversation")}</Link>;
+  const researchReturn = useResearchReturnTarget(cwd);
+  const to = destination ?? researchReturn.to;
+  const navigationState = state ?? (destination ? undefined : researchReturn.state);
+  return <Link to={to} state={navigationState} className="mb-1.5 inline-flex min-h-7 items-center gap-1.5 [@media(pointer:coarse)]:min-h-11 rounded-input pr-2 text-ui-label font-medium text-accent transition-colors hover:bg-surface-hover"><ArrowLeft size={14} />{t("conversation.backToConversation")}</Link>;
 }
 
-const pageWidth = "mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8";
+const pageWidths = {
+  standard: "max-w-[1120px]",
+  wide: "max-w-[1440px]",
+} as const;
+const pagePadding = "mx-auto w-full px-4 sm:px-6 lg:px-8";
+const pageWidth = (width: keyof typeof pageWidths) => cn(pagePadding, pageWidths[width]);
 
 export function WorkspacePage({
   children,
   className,
   contentClassName,
   fixedHeader,
+  width = "standard",
 }: {
   children: ReactNode;
   className?: string;
   contentClassName?: string;
   fixedHeader?: ReactNode;
+  /** The research tools hub inventories wide manager surfaces and uses
+   *  container queries for its rail and card columns, so it is not bound to
+   *  the conversation-oriented reading width. */
+  width?: keyof typeof pageWidths;
 }) {
   if (fixedHeader) {
     return (
       <div className={cn("flex h-full min-h-0 flex-col bg-bg", className)}>
         <div className="shrink-0 overflow-hidden [scrollbar-gutter:stable]">
-          <div className={cn(pageWidth, "pt-6 lg:pt-8")}>{fixedHeader}</div>
+          <div className={cn(pageWidth(width), "pt-12 md:pt-6 lg:pt-8")}>{fixedHeader}</div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-          <div className={cn(pageWidth, "pb-6 pt-4 lg:pb-8", contentClassName)}>{children}</div>
+          <div className={cn(pageWidth(width), "pb-6 pt-4 lg:pb-8", contentClassName)}>{children}</div>
         </div>
       </div>
     );
   }
   return (
     <div className={cn("h-full overflow-y-auto bg-bg [scrollbar-gutter:stable]", className)}>
-      <div className={cn(pageWidth, "py-6 lg:py-8", contentClassName)}>
+      <div className={cn(pageWidth(width), "pb-6 pt-12 md:pt-6 lg:py-8", contentClassName)}>
         {children}
       </div>
     </div>
@@ -68,15 +72,15 @@ export function WorkspacePageHeader({
   description?: ReactNode;
   actions?: ReactNode;
   backTo?: string;
-  backState?: { workspaceReferenceSource: string };
+  backState?: ResearchNavigationState;
   className?: string;
 }) {
   return (
-    <header className={cn("flex flex-col gap-4 border-b border-faint pb-5 md:flex-row md:items-start md:justify-between", className)}>
-      <div className="min-w-0">
+    <header className={cn("flex flex-col gap-3 border-b border-faint pb-4 md:flex-row md:items-start md:justify-between", className)}>
+      <div className="min-w-0 max-md:pl-10">
         <BackToConversationLink to={backTo} state={backState} />
-        <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.03em] text-text sm:text-[28px]">{title}</h1>
-        {description && <div className="mt-1.5 max-w-[65ch] text-ui-body leading-relaxed text-muted md:overflow-hidden md:text-ellipsis md:whitespace-nowrap">{description}</div>}
+        <h1 className="text-[20px] font-semibold leading-7 tracking-[-0.02em] text-text">{title}</h1>
+        {description && <div className="mt-1 max-w-[65ch] text-ui-label leading-5 text-muted md:overflow-hidden md:text-ellipsis md:whitespace-nowrap">{description}</div>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>

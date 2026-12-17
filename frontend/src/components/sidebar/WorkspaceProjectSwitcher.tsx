@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu, DropdownMenuDivider, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
-import { Check, ChevronDown, FolderOpen, LayoutGrid } from "lucide-react";
+import { Activity, Check, ChevronDown, FolderOpen, LayoutGrid } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiRequest } from "../../lib/client/api";
@@ -38,7 +38,7 @@ export function WorkspaceProjectSwitcher({ cwd }: { cwd: string }) {
           className="flex min-w-0 flex-1 items-center gap-2 rounded-input px-2 py-1.5 text-left text-text transition-colors hover:bg-surface-hover"
           aria-label={t("projects.switchProject")}
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-input bg-accent-soft text-accent"><FolderOpen size={15} /></span>
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-input bg-surface-2 text-muted"><FolderOpen size={15} /></span>
           <span className="min-w-0 flex-1 truncate text-ui-body font-semibold tracking-[-0.015em]">{workspacePathLeaf(cwd)}</span>
           <ChevronDown size={15} className="shrink-0 text-muted" />
         </button>
@@ -53,6 +53,11 @@ export function WorkspaceProjectSwitcher({ cwd }: { cwd: string }) {
         />
       ))}
       {recent.length > 0 && <DropdownMenuDivider />}
+      <DropdownMenuItem
+        icon={<Activity size={14} />}
+        label={t("runs.allExecutions")}
+        onClick={() => open(`/workspace/${encodeURIComponent(cwd)}/runs`)}
+      />
       <DropdownMenuItem
         icon={<LayoutGrid size={14} />}
         label={t("projects.manageAll")}

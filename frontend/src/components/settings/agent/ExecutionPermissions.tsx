@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiRequest } from "../../../lib/client/api";
 
+import { Section } from "../Section";
+import { SettingsRow } from "../SettingsRow";
+
 type GrantState = Record<"bash" | "notebook", boolean | undefined>;
 type Permissions = { global: GrantState; project: GrantState };
 
@@ -41,8 +44,7 @@ export function ExecutionPermissions({ cwd }: { cwd: string | null }) {
     }
   }
   return (
-    <section className="rounded-card border border-faint p-4">
-      <h3 className="text-ui-label font-medium">{t("settings.executionPermissions.title")}</h3>
+    <Section title={t("settings.executionPermissions.title")} variant="list">
       {error && (
         <p role="alert" className="mt-2 text-xs text-error-text">
           {error}
@@ -53,23 +55,20 @@ export function ExecutionPermissions({ cwd }: { cwd: string | null }) {
           (["bash", "notebook"] as const)
             .filter((tool) => permissions[scope][tool])
             .map((tool) => (
-              <div
+              <SettingsRow
                 key={`${scope}:${tool}`}
-                className="mt-3 flex items-center justify-between gap-3 text-ui-caption"
+                label={`${tool === "bash" ? "Bash" : "Notebook"} · ${t(`settings.executionPermissions.${scope}`)}`}
+                inline
               >
-                <span>
-                  {tool === "bash" ? "Bash" : "Notebook"} ·{" "}
-                  {t(`settings.executionPermissions.${scope}`)}
-                </span>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void revoke(scope, tool)}
-                  className="rounded-input border border-border px-2 py-1 disabled:opacity-50"
+                  className="settings-control rounded-input border border-border px-3 text-xs text-error-text hover:bg-surface-hover disabled:opacity-50"
                 >
                   {t("settings.executionPermissions.revoke")}
                 </button>
-              </div>
+              </SettingsRow>
             )),
         )}
       {permissions &&
@@ -79,6 +78,6 @@ export function ExecutionPermissions({ cwd }: { cwd: string | null }) {
             {t("settings.executionPermissions.empty")}
           </p>
         )}
-    </section>
+    </Section>
   );
 }

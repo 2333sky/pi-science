@@ -1,10 +1,17 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { FeedbackProvider } from "../../components/feedback/FeedbackProvider";
+import { ProjectsLayout } from "../layout/ProjectsLayout";
+import { WorkspaceProvider } from "../../lib/workspace";
+import { useUiStore } from "../../lib/ui";
+import { useRuntimeStore } from "../../lib/agent-runtime";
+import { useGuardedNavigation } from "../../app/layout/useGuardedNavigation";
 import i18n from "../../i18n";
 import { MemoryPage } from "./MemoryPage";
+
+vi.mock("../../components/inspector/InspectorTabs", () => ({ InspectorTabs: () => null }));
 
 const initial = {
   id: "r1", scope: "project", kind: "finding", title: "Result includes limitations",
@@ -29,7 +36,9 @@ beforeEach(() => {
     requests.push({ path: url.pathname, method, body });
     let data: unknown = {};
     let status = 200;
-    if (method === "GET" && url.pathname.endsWith("/records")) {
+    if (url.pathname === "/api/workspaces") {
+      data = [];
+    } else if (method === "GET" && url.pathname.endsWith("/records")) {
       const archived = url.searchParams.get("status") === "archived";
       const rows = archived === (record.status === "archived") ? [record] : [];
       data = { records: rows, total: rows.length, page: 1, pageSize: 20, totalPages: 1 };
@@ -63,16 +72,25 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+function GuardHost({ children }: { children: React.ReactNode }) {
+  useGuardedNavigation();
+  return <>{children}</>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([
+    { path: "/workspace/:cwd/memory", element: <GuardHost><MemoryPage /></GuardHost> },
+    { path: "/workspace/:cwd/files", element: <h1>Files page</h1> },
+  ], {
+    initialEntries: ["/workspace/proj/memory"],
+  });
   render(<QueryClientProvider client={client}>
     <FeedbackProvider>
-      <MemoryRouter initialEntries={["/workspace/proj/memory"]}>
-        <Routes><Route path="/workspace/:cwd/memory" element={<MemoryPage />} /></Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </FeedbackProvider>
   </QueryClientProvider>);
-  return client;
+  return { client, router };
 }
 
 it("adopts the complete visible candidate directly, then pins and edits it inline", async () => {
@@ -125,7 +143,7 @@ it.each(["record", "proposal"])("keeps the original %s CAS while refreshing an o
     proposals = [{ id: "p1", expectedRevision: 3, contentHash: "proposal-v1", status: "pending",
       candidate: { ...record, title: "Suggested change", body: "Candidate text" }, reason: "Review" }];
   }
-  const client = mount();
+  const { client } = mount();
   const article = (await screen.findByRole("heading", { name: kind === "record" ? initial.title : "Suggested change" })).closest("article")!;
   fireEvent.click(within(article).getByRole("button", { name: "Edit" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Body" }), { target: { value: "Original draft edit" } });
@@ -142,9 +160,105 @@ it.each(["record", "proposal"])("keeps the original %s CAS while refreshing an o
   expect(screen.getByRole("textbox", { name: "Body" })).toHaveValue("Original draft edit");
 });
 
+it("distinguishes an empty collection from an empty scope filter", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    const data = url.pathname.endsWith("/records")
+      ? { records: [], total: 0, page: 1, pageSize: 20, totalPages: 1 }
+      : url.pathname.endsWith("/reviews")
+        ? { records: [], proposals: [] }
+        : { projectId: "p", pendingCount: 0, enabled: true };
+    return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+  }));
+  mount();
+  expect(await screen.findByText("No memories yet")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "User memories" }));
+  expect(await screen.findByText("No user memories yet")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Project memories" }));
+  expect(await screen.findByText("No project memories yet")).toBeVisible();
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search research memory" }), { target: { value: "missing" } });
+  expect(await screen.findByText("No matching memories")).toBeVisible();
+});
+
+it("confirms before leaving an open memory editor", async () => {
+  const { router } = mount();
+  await screen.findByText(initial.body);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Body" })).toBeVisible();
+
+  act(() => { void router.navigate("/workspace/proj/files"); });
+  const firstDialog = await screen.findByRole("alertdialog");
+  expect(firstDialog).toHaveTextContent("Discard unsaved memory edits?");
+  fireEvent.click(within(firstDialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  expect(router.state.location.pathname).toBe("/workspace/proj/memory");
+  expect(screen.getByRole("textbox", { name: "Body" })).toBeVisible();
+
+  act(() => { void router.navigate("/workspace/proj/files"); });
+  const secondDialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(secondDialog).getByRole("button", { name: "Discard edits" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspace/proj/files"));
+});
+
+it("rechecks the destination after an older Memory confirmation or Inspector save", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const source = "/workspace/proj/memory";
+  const router = createMemoryRouter([{
+    path: "/workspace/:cwd",
+    element: <WorkspaceProvider><ProjectsLayout /></WorkspaceProvider>,
+    children: [
+      { path: "memory", element: <MemoryPage /> },
+      { path: "files", element: <h1>Files page</h1> },
+    ],
+  }], { initialEntries: [source] });
+  useRuntimeStore.setState({ cwd: "proj", sessions: [], sessionsLoaded: true });
+  useUiStore.setState({ inspectorTabs: [], inspectorEdits: {}, inspectorCloseRequest: null, settingsOpen: false });
+  render(<QueryClientProvider client={client}><FeedbackProvider><RouterProvider router={router} /></FeedbackProvider></QueryClientProvider>);
+
+  let finishSave!: (result: boolean) => void;
+  const save = vi.fn(() => new Promise<boolean>((resolve) => { finishSave = resolve; }));
+  act(() => {
+    const ui = useUiStore.getState();
+    ui.openInspector({ variant: "file", cwd: "proj", root: "workspace", path: "draft.md", filename: "draft.md" });
+    ui.setInspectorEdit(useUiStore.getState().activeInspectorTabId!, { dirty: true, canSave: true, saving: false, save });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Body" }), { target: { value: "Memory draft" } });
+
+  await act(async () => { await router.navigate("/workspace/older/files"); });
+  const original = await screen.findByRole("alertdialog");
+  await act(async () => { await router.navigate("/workspace/newer/files"); });
+  fireEvent.click(within(original).getByRole("button", { name: "Discard edits" }));
+  const newest = await screen.findByRole("alertdialog");
+  fireEvent.click(within(newest).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(router.state.blockers.values().next().value?.state).toBe("unblocked"));
+  expect(router.state.location.pathname).toBe(source);
+  expect(useUiStore.getState().inspectorCloseRequest).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Body" })).toHaveValue("Memory draft");
+
+  await act(async () => { await router.navigate("/workspace/older/files"); });
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard edits" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and close" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+  await act(async () => { await router.navigate("/workspace/newer/files"); });
+  expect(router.state.location.pathname).toBe(source);
+  await act(async () => { finishSave(true); });
+  const finalDecision = await screen.findByRole("alertdialog");
+  expect(router.state.location.pathname).toBe(source);
+  fireEvent.click(within(finalDecision).getByRole("button", { name: "Discard edits" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspace/newer/files"));
+  expect(useUiStore.getState().inspectorTabs).toEqual([]);
+  expect(save).toHaveBeenCalledTimes(1);
+  client.clear();
+});
+
 it("preserves a concurrent pin while saving a content-only draft", async () => {
   record = { ...initial, kind: "preference", status: "active", pinned: false };
-  const client = mount();
+  const { client } = mount();
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   const editor = screen.getByRole("textbox", { name: "Body" });
   fireEvent.change(editor, { target: { value: "Use concise summaries" } });

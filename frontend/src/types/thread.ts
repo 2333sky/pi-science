@@ -249,6 +249,7 @@ export interface Session {
 // ── Inspector (extended for compatibility with ported open-science components) ──
 
 export type Inspector =
+  | {variant:"workbench";cwd:string;path?:string;boardId?:string;sha256?:string;title:string;token:string}
   | ArtifactInspector
   | NotebookInspector
   | PdfInspector
@@ -261,6 +262,8 @@ export interface NotebookPanelInspector {
 }
 
 export interface ArtifactInspector {
+  /** Read-only table extracted from an answer, without a workspace file. */
+  inlineTable?: boolean;
   variant: "artifact";
   title: string;
   filename: string;

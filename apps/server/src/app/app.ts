@@ -14,6 +14,7 @@ import { registerFileReadRoutes } from "../http/routes/file-routes.js";
 import { registerNodeSessionRoutes } from "../http/routes/node-session-routes.js";
 import { registerSessionMessageRoutes } from "../http/routes/session-message-routes.js";
 import { registerJobRoutes } from "../http/routes/job-routes.js";
+import { registerWorkbenchRoutes } from "../http/routes/workbench-routes.js";
 import { registerArtifactRoutes } from "../http/routes/artifact-routes.js";
 import { registerTurnArtifactRoutes } from "../http/routes/turn-artifact-routes.js";
 import { registerSettingsRoutes } from "../http/routes/settings-routes.js";
@@ -233,6 +234,8 @@ export function buildApp(
   }
   registerEnvironmentRoutes(app, environments);
   if (config.nodeArtifacts !== false) registerArtifactRoutes(app);
+  if (sqliteEnabled && config.nodeArtifacts !== false)
+    registerWorkbenchRoutes(app, stateStore, workspaces, { secret: config.internalToken, events });
   if (config.nodeArtifacts !== false) registerTurnArtifactRoutes(app);
   if (config.nodeSettings !== false)
     registerSettingsRoutes(app, nodeSessionService, settings, runtimeCatalog, () =>

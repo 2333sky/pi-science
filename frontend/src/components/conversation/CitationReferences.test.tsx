@@ -1,3 +1,5 @@
+import { renderBlocks } from "./ConversationBlocks";
+import { TurnFooter } from "./TurnFooter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -128,4 +130,101 @@ it("keeps two cited arXiv versions of one paper apart instead of letting one row
 
   expect(await screen.findByText("The v1 record")).toBeInTheDocument();
   expect(screen.getByLabelText("Not in the queried source")).toBeInTheDocument();
+});
+
+it("keeps warnings and full copy live while only one resource list can be open", async () => {
+  const data = snapshot("found");
+  data.citations[0]!.retraction = "retracted";
+  stubFetch([data]);
+  const writeText = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const answer = Array.from({ length: 100 }, (_, i) => i ? `10.1038/paper${i}` : "10.1038/x").join(" ");
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TurnFooter artifacts={[{ path: "out.pdf", kind: "file", mime: "application/pdf", size: 10 }]}
+      text={answer} numbering={numberCitations(answer)} streaming={false} probeText="" actionText={answer} />
+  </QueryClientProvider>);
+  expect(await screen.findByText(/Retraction notice found · 1/)).toBeVisible();
+  expect(screen.queryByRole("list")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Attention Is All You Need"));
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining("[100]"));
+  const references = screen.getByRole("button", { name: /References \(100\)/ });
+  fireEvent.click(references);
+  expect(screen.getAllByRole("listitem")).toHaveLength(100);
+  fireEvent.click(screen.getByRole("button", { name: "GENERATED · 1" }));
+  expect(references).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(screen.getByText(/Bibliographic mismatch · 1/)).toBeVisible();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("reports a manual verification failure even if its list closed before the response", async () => {
+  let finish!: () => void;
+  const pending = new Promise<Response>(resolve => {
+    finish = () => resolve(new Response(JSON.stringify({ error: "offline" }), { status: 503 }));
+  });
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+    if (String(input).startsWith("/api/citations/verify")) return pending;
+    return Response.json(snapshot("found"));
+  }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TurnFooter artifacts={[]} text={text} numbering={numberCitations(text)} streaming={false} probeText="" />
+  </QueryClientProvider>);
+  const references = screen.getByRole("button", { name: "References (1)" });
+  fireEvent.click(references);
+  fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+  fireEvent.click(references);
+  finish();
+  expect(await screen.findByRole("alert")).toHaveTextContent("[1] The check failed");
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+
+it.each([false, true])("shows a bibliography-only retraction while collapsed (body citations: %s)", async (withBodyCitation) => {
+  const data = snapshot("found");
+  const gamma = {
+    ...data.citations[0]!,
+    id: "10.1000/gamma", title: "Gamma record", retraction: "retracted",
+  };
+  const alpha = { ...data.citations[0]!, id: "10.1000/alpha", bibliographic: "match" };
+  const answer = [
+    withBodyCitation ? "Read 10.1000/alpha." : "See the bibliography.",
+    "",
+    "## References",
+    "1. Gamma entry. 10.1000/gamma",
+    ...(withBodyCitation ? ["2. Alpha entry. 10.1000/alpha"] : []),
+  ].join("\n");
+  const verify = vi.fn();
+  const snapshotRead = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("/api/citations/snapshot")) {
+      snapshotRead(JSON.parse(String(init?.body)));
+      return Response.json({ citations: withBodyCitation ? [alpha, gamma] : [gamma], unprocessed: [] });
+    }
+    if (url.startsWith("/api/citations/verify")) {
+      verify(JSON.parse(String(init?.body)));
+      return Response.json({ citations: [gamma] });
+    }
+    return Response.json({ ok: true });
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    {renderBlocks([{ kind: "agent", id: "answer", parts: [{ id: "text", text: answer }] }], { cwd, sessionId: "session" })}
+  </QueryClientProvider>);
+
+  const toggle = screen.getByRole("button", { name: "References" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(/Gamma entry/)).toBeNull();
+  expect(await screen.findByText("Retraction notice found · 1")).toBeVisible();
+  expect(screen.getByText("Bibliographic mismatch · 1")).toBeVisible();
+  expect(snapshotRead).toHaveBeenCalledWith({ text: answer });
+
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("button", { name: /References \[\d+\]/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Source details · 10.1000/gamma" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Gamma record");
+  fireEvent.click(screen.getByText("Source details", { selector: "summary" }));
+  expect(screen.getByText(/The reference entry in the answer does not match/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(verify).toHaveBeenCalledWith({ ids: ["doi:10.1000/gamma"], refresh: true }));
 });

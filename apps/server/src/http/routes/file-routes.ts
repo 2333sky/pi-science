@@ -13,7 +13,8 @@ import { isUtf8 } from "node:buffer";
 import { workspaceErrorHandler } from "../error-handler.js";
 import { queryString } from "../request-input.js";
 import { requireQueryWorkspace } from "../workspace-context.js";
-import { createReadStream, watch as watchFiles } from "node:fs";
+import { serveBytes } from "./byte-range.js";
+import { watch as watchFiles } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -637,11 +638,7 @@ async function moveFile(
 
 async function serveFile(
   request: { params: { path?: string }; query: unknown },
-  reply: {
-    code: (status: number) => { send: (body: unknown) => unknown };
-    type: (value: string) => { send: (body: unknown) => unknown };
-    send: (body: unknown) => unknown;
-  },
+  reply: FastifyReply,
   prefix: string,
 ) {
   try {
@@ -657,8 +654,11 @@ async function serveFile(
     const metadata = await stat(file);
     if (!metadata.isFile()) return reply.code(400).send({ error: "Not a file" });
     const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
-    const response = createReadStream(file);
-    return reply.type(contentTypes[extension] ?? "application/octet-stream").send(response);
+    return await serveBytes(
+      await open(file, "r"),
+      reply,
+      contentTypes[extension] ?? "application/octet-stream",
+    );
   } catch (error) {
     return reply.code(403).send({ error: String(error) });
   }
