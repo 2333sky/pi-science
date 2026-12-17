@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { latestArtifactVersions, ReferencedArtifactStrip, TurnArtifactStrip } from "./TurnArtifactStrip";
 import { useUiStore } from "../../lib/ui/store";
+import { latestArtifactVersions } from "./TurnArtifactStrip";
+import { TurnFooter } from "./TurnFooter";
+import type { TurnArtifactItem } from "../../types/thread";
+
+function TurnArtifactStrip({ cwd, artifacts = [], text = "" }: { cwd?: string; artifacts?: TurnArtifactItem[]; text?: string }) {
+  return <TurnFooter cwd={cwd} artifacts={artifacts} text={text} probeText={text} streaming={false} numbering={{ sources: [] }} />;
+}
 
 const { openInspector, mockReadArtifact, mockProbeLargeFile } = vi.hoisted(() => ({
   openInspector: vi.fn(),
@@ -80,8 +86,8 @@ describe("TurnArtifactStrip", () => {
   });
   it("renders verified workspace paths cited by the final answer", async () => {
     mockProbeLargeFile.mockImplementation(async (path: string) => path === "work/plot.png" ? { path, name: "plot.png", size: 2048, is_dir: false } : null);
-    render(<ReferencedArtifactStrip cwd="/workspace" text="See `work/plot.png` and missing/file.pdf." />);
-    await waitFor(() => expect(screen.getByLabelText(/referenced/i)).toBeInTheDocument());
+    render(<TurnArtifactStrip cwd="/workspace" text="See `work/plot.png` and missing/file.pdf." />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /referenced/i })).toBeInTheDocument());
     expect(screen.getByText("REFERENCED · 1")).toBeInTheDocument();
     expect(mockReadArtifact).not.toHaveBeenCalledWith("work/plot.png", "workspace", "/workspace", 1);
   });
@@ -89,7 +95,7 @@ describe("TurnArtifactStrip", () => {
   it("relativizes an absolute path from the final answer before probing", async () => {
     const cwd = "/home/caee/pi-science-workspaces/rosavin";
     mockProbeLargeFile.mockImplementation(async (path: string) => path === "work/plot.png" ? { path, name: "plot.png", size: 2048, is_dir: false } : null);
-    render(<ReferencedArtifactStrip cwd={cwd} text={`Saved to ${cwd}/work/plot.png.`} />);
+    render(<TurnArtifactStrip cwd={cwd} text={`Saved to ${cwd}/work/plot.png.`} />);
     await waitFor(() => expect(screen.getByText("REFERENCED · 1")).toBeInTheDocument());
     expect(mockProbeLargeFile).toHaveBeenCalledWith("work/plot.png", "workspace", cwd);
   });
@@ -97,7 +103,7 @@ describe("TurnArtifactStrip", () => {
   it("keeps a workspace-root file cited by its absolute path", async () => {
     const cwd = "/home/caee/pi-science-workspaces/rosavin";
     mockProbeLargeFile.mockImplementation(async (path: string) => path === "pelican_bike.svg" ? { path, name: "pelican_bike.svg", size: 512, is_dir: false } : null);
-    render(<ReferencedArtifactStrip cwd={cwd} text={`Saved to ${cwd}/pelican_bike.svg`} />);
+    render(<TurnArtifactStrip cwd={cwd} text={`Saved to ${cwd}/pelican_bike.svg`} />);
     await waitFor(() => expect(screen.getByText("REFERENCED · 1")).toBeInTheDocument());
     expect(mockProbeLargeFile).toHaveBeenCalledWith("pelican_bike.svg", "workspace", cwd);
   });
@@ -105,7 +111,7 @@ describe("TurnArtifactStrip", () => {
   it("bounds referenced-file probes from model output", async () => {
     mockProbeLargeFile.mockImplementation(async (path: string) => ({ path, name: path.split("/").at(-1), size: 1, is_dir: false }));
     const text = Array.from({ length: 80 }, (_, index) => `results/f${index}.csv`).join(" ");
-    render(<ReferencedArtifactStrip cwd="/workspace" text={text} />);
+    render(<TurnArtifactStrip cwd="/workspace" text={text} />);
     await waitFor(() => expect(mockProbeLargeFile).toHaveBeenCalledTimes(50));
   });
 
@@ -119,7 +125,7 @@ describe("TurnArtifactStrip", () => {
         ]}
       />,
     );
-    expect(screen.getByLabelText(/generated/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /generated/i })).toBeInTheDocument();
     expect(screen.getByText("GENERATED · 2")).toBeInTheDocument();
     const image = screen.getByAltText("plot.png");
     expect(image).toHaveAttribute("src", expect.stringContaining("/api/files/serve/work/plot.png"));
@@ -128,16 +134,18 @@ describe("TurnArtifactStrip", () => {
     expect(screen.getByLabelText("summary.csv (results/summary.csv)")).toBeInTheDocument();
   });
 
-  it("collapses to 6 cards with a +N expander and expands on click", async () => {
+  it("shows up to three previews and expands via the total", async () => {
     const user = userEvent.setup();
     const artifacts = Array.from({ length: 9 }, (_, index) => ({
       path: `work/f${index}.txt`, kind: "text" as const, mime: "text/plain", size: index,
     }));
     render(<TurnArtifactStrip cwd="/workspace" artifacts={artifacts} />);
-    expect(screen.getByText("+3")).toBeInTheDocument();
-    await user.click(screen.getByText("+3"));
-    await waitFor(() => expect(screen.queryByText("+3")).not.toBeInTheDocument());
-    expect(screen.getByLabelText("f8.txt (work/f8.txt)")).toBeInTheDocument();
+    expect(screen.queryByLabelText("f3.txt (work/f3.txt)")).toBeNull();
+    await user.click(screen.getByText("GENERATED · 9"));
+    const last = screen.getByLabelText("f8.txt (work/f8.txt)");
+    fireEvent.keyDown(last, { key: "Escape" });
+    expect(screen.queryByLabelText("f8.txt (work/f8.txt)")).toBeNull();
+    expect(screen.getByText("GENERATED · 9")).toHaveFocus();
   });
 
   it("opens the inspector when a card is clicked", async () => {
@@ -332,7 +340,7 @@ describe("TurnArtifactStrip", () => {
     expect(mockReadArtifact).not.toHaveBeenCalled();
   });
 
-  it("lays cards out in a fill-then-wrap flex row with Claude Science shell styling", () => {
+  it("keeps preview cards in one row", () => {
     const { container } = render(
       <TurnArtifactStrip
         cwd="/workspace"
@@ -342,12 +350,12 @@ describe("TurnArtifactStrip", () => {
         ]}
       />,
     );
-    const row = container.querySelector("section > div:last-child");
+    const row = container.querySelector(".turn-preview");
     expect(row).not.toBeNull();
     expect(row!.className).toContain("flex");
-    expect(row!.className).toContain("flex-wrap");
+    expect(row!.className).not.toContain("flex-wrap");
     expect(row!.className).toContain("gap-2");
-    const cards = container.querySelectorAll("section > div:last-child > div > button:first-child");
+    const cards = container.querySelectorAll(".turn-preview > div > button:first-child");
     expect(cards.length).toBe(2);
     cards.forEach((card) => {
       expect(card.className).toContain("w-[128px]");
@@ -364,7 +372,7 @@ describe("TurnArtifactStrip", () => {
     expect(affordance?.className).toContain("dark:text-white/80");
   });
 
-  it("shows the GENERATED · N label above the card row", () => {
+  it("shows the GENERATED · N summary with the card row", () => {
     render(
       <TurnArtifactStrip
         cwd="/workspace"
@@ -399,7 +407,7 @@ describe("TurnArtifactStrip", () => {
         artifacts={[{ path: "results/very-long-name.csv", kind: "table", mime: "text/csv", size: 10 }]}
       />,
     );
-    const card = container.querySelector("button");
+    const card = container.querySelector(".turn-preview button");
     expect(card!.textContent).toContain(".csv");
     expect(card!.textContent).toContain("very-long-name");
   });
@@ -425,4 +433,15 @@ describe("TurnArtifactStrip", () => {
     );
     expect(screen.queryByTestId("molecule-thumb")).toBeNull();
   });
+});
+
+it("separates pending probes, failures and truncation from confirmed paths", async () => {
+  const text = Array.from({ length: 55 }, (_, index) => `results/f${index}.csv`).join(" ");
+  mockProbeLargeFile.mockRejectedValue(new Error("offline"));
+  render(<TurnArtifactStrip cwd="/workspace" text={text} />);
+  expect(screen.getByText("Checking referenced files…")).toBeVisible();
+  expect(screen.getByText("Only the first 50 paths were checked.")).toBeVisible();
+  expect(await screen.findByText("Unconfirmed file paths · 50")).toBeVisible();
+  expect(screen.queryByText(/REFERENCED ·/)).toBeNull();
+  expect(mockReadArtifact).not.toHaveBeenCalled();
 });

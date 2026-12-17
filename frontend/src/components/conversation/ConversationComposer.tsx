@@ -2,10 +2,12 @@ import { getClient } from "../../lib/client/pi-science-client";
 import { previewUrl } from "../../lib/files";
 import { McpDiagnosticsNotice } from "./McpDiagnosticsNotice";
 import { ApprovalModeMenu } from "./ApprovalModeMenu";
+import { ComposerNotice } from "./ComposerNotice";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, File, FolderOpen, Plus, Square, X } from "lucide-react";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { ArrowUp, File, FolderOpen, Plus, Square, X } from "lucide-react";
 import type { QueuedMessage, SessionStats } from "../../lib/client/pi-science-client";
 import type { useComposer } from "../../hooks/useComposer";
 import type { useModelConfig } from "../../hooks/useModelConfig";
@@ -51,19 +53,18 @@ export interface ConversationComposerProps {
   interactionPending: boolean;
   modelControlsDisabled: boolean;
   showWelcome: boolean;
-  showScrollDown: boolean;
   composer: ComposerState;
   model: ModelState;
   research: ResearchState;
-  onScrollToBottom: () => void;
   onAbort: () => Promise<unknown>;
   onRemoveWorkspaceReference: (cwd: string, path: string, conversationKey?: string | null) => void;
 }
 
 /** The composer seat is kept separate from the route so streamed transcript
  * updates do not make the page's orchestration code own every control detail. */
-export function ConversationComposer({ workspaceCwd, status, activeSessionId, sessionStats, contextTokens, contextWindow, contextPercent, compactionEnabled, compactionThresholdPercent, working, promptDeliveryNotice, interactionPending, modelControlsDisabled, showWelcome, showScrollDown, composer, model, research, onScrollToBottom, onAbort, onRemoveWorkspaceReference }: ConversationComposerProps) {
+export function ConversationComposer({ workspaceCwd, status, activeSessionId, sessionStats, contextTokens, contextWindow, contextPercent, compactionEnabled, compactionThresholdPercent, working, promptDeliveryNotice, interactionPending, modelControlsDisabled, showWelcome, composer, model, research, onAbort, onRemoveWorkspaceReference }: ConversationComposerProps) {
   const { i18n, t } = useTranslation();
+  const mobile = useMediaQuery("(max-width: 767px)", false);
   const supportsSpeechRecognition = typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
   const { key: locationKey } = useLocation();
   const { sessionId: routeSessionId } = useParams();
@@ -72,6 +73,7 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
   );
   const { toast } = useFeedback();
   const openSettings = useUiStore((s) => s.openSettings);
+  const [approvalNoticeTarget, setApprovalNoticeTarget] = useState<HTMLDivElement | null>(null);
   const { input, setInput, files, setFiles, workspaceReferences } = composer;
   const mcpDiagnostics = useRuntimeStore((state) => state.cwd === workspaceCwd && state.activeSessionId === activeSessionId ? state.mcpDiagnostics : undefined);
   const sendPrompt = useRuntimeStore((state) => state.sendPrompt);
@@ -218,31 +220,18 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
   };
 
   return (
-    <div className={cn("px-4 sm:px-8 shrink-0", showWelcome ? "py-0" : "pb-1 pt-1")}>
-      {!showWelcome && (
-        <div className="relative mx-auto max-w-[var(--conversation-composer-width)]">
-          {showScrollDown && (
-            <button
-              type="button"
-              aria-label={t("conversation.scrollToLatest")}
-              onClick={onScrollToBottom}
-              className="ui-popover absolute -top-11 left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full text-muted transition-[background-color,color,transform,box-shadow] duration-fast ease-standard hover:-translate-y-0.5 hover:bg-surface-hover hover:text-text"
-            >
-              <ArrowDown size={15} />
-            </button>
-          )}
-        </div>
-      )}
+    <div className={cn("px-4 sm:px-8 shrink-0 max-md:max-h-[calc(var(--workspace-viewport-height,100dvh)*0.7)] max-md:overflow-y-auto pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-1", showWelcome ? "pt-0 md:py-0" : "pt-1")}>
       <Suspense fallback={null}>
         <ComposerTodo />
       </Suspense>
       <div className="relative mx-auto max-w-[var(--conversation-composer-width)]">
         <McpDiagnosticsNotice diagnostics={mcpDiagnostics} />
-        {promptDeliveryNotice === "storage_unavailable" && <div role="status" className="mb-2 rounded-input border border-warn/30 bg-warn/5 px-3 py-2 text-xs text-muted">{t("conversation.promptDelivery.storageUnavailable")}</div>}
-        {(promptRequestToDismiss || promptDeliveryNotice === "indeterminate") && <div className="mb-2 flex flex-wrap items-center gap-2 rounded-input border border-warn/30 bg-warn/5 px-3 py-2 text-xs text-muted">
-          <span role="status">{t(promptRequestToDismiss ? "conversation.promptDelivery.waitingForConfirmation" : "conversation.promptDelivery.indeterminate")}</span>
-          {promptRequestToDismiss && <button type="button" disabled={dismissingPrompt} className="text-accent hover:underline" onClick={() => { void endPromptWait(); }}>{t("conversation.promptDelivery.endWait")}</button>}
-        </div>}
+        {promptDeliveryNotice === "storage_unavailable" && <ComposerNotice>{t("conversation.promptDelivery.storageUnavailable")}</ComposerNotice>}
+        {(promptRequestToDismiss || promptDeliveryNotice === "indeterminate") && (
+          <ComposerNotice actions={promptRequestToDismiss && <button type="button" disabled={dismissingPrompt} onClick={() => { void endPromptWait(); }}>{t("conversation.promptDelivery.endWait")}</button>}>
+            {t(promptRequestToDismiss ? "conversation.promptDelivery.waitingForConfirmation" : "conversation.promptDelivery.indeterminate")}
+          </ComposerNotice>
+        )}
         {retryRequest && <button type="button" onClick={() => { void sendPrompt(composedDraft, retryRequest.clientMessageId).catch(() => undefined); }} className="mb-2 text-xs text-accent hover:underline">{t("conversation.promptDelivery.retrySameRequest")}</button>}
         {steerRecoveries.filter((record) => record.cwd === workspaceCwd && record.sessionId === activeSessionId).map((record) => (
           <div key={record.clientMessageId} className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -279,6 +268,18 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
             if (!accepted) toast(t("conversation.queue.indeterminate"), "info");
           }}
         />
+        {model.loading && !model.modelError && !model.modelSetup && (
+          <ComposerNotice>{t("conversation.loadingModelConfig")}</ComposerNotice>
+        )}
+        {(model.modelError || model.modelSetup) && (
+          <ComposerNotice error={Boolean(model.modelError)} actions={model.modelSetup && !model.modelError && model.models.length > 0
+            ? undefined
+            : <button type="button" onClick={() => openSettings(workspaceCwd, "models")}>{t("settings.models.title")}</button>}>
+            {model.modelError ?? model.modelSetup}
+          </ComposerNotice>
+        )}
+        <div ref={setApprovalNoticeTarget} />
+        {composer.commandNotice && <ComposerNotice>{composer.commandNotice}</ComposerNotice>}
         {/* Fixed 36px fade band above the composer card (reference:
             ConversationRoot composer seat gradient). The card sits at the
             bottom of the column, so the band softens the transcript edge
@@ -327,10 +328,6 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
             </div>
           )}
           {quote && <MessageQuoteCard quote={quote} onRemove={() => clearQuote(quote.source)} />}
-          {model.modelError && <p role="alert" className="mx-3 my-2 break-words rounded-input border border-error/30 bg-error/5 px-3 py-2 text-ui-body text-error-text">{model.modelError}<button type="button" className="ml-3 underline" onClick={() => openSettings(workspaceCwd, "models")}>{t("settings.models.title")}</button></p>}
-
-          {composer.commandNotice && <p role="status" className="mx-3 my-2 break-words text-ui-label text-muted">{composer.commandNotice}</p>}
-
           <MentionComposer
             cwd={workspaceCwd}
             value={input}
@@ -342,7 +339,7 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
             inputRef={composer.inputRef}
             composing={composing}
             composingRef={composer.composingRef}
-            placeholder={composer.dragOver ? t("conversation.dropFiles") : research.prompt}
+            placeholder={composer.dragOver ? t("conversation.dropFiles") : mobile && research.prompt === t("conversation.defaultPrompt") ? t("conversation.mobilePrompt") : research.prompt}
           />
           <div className="composer-toolbar flex items-center justify-between gap-2 px-3 pb-2">
             <div className="composer-toolbar-start flex min-w-0 flex-wrap items-center gap-2">
@@ -351,11 +348,11 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
                 onClick={() => composer.fileInputRef.current?.click()}
                 aria-label={t("conversation.attach")}
                 title={t("conversation.attach")}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-2 text-muted transition-colors hover:bg-surface-hover hover:text-text"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-input text-muted [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-colors hover:bg-surface-2 hover:text-text"
               >
                 <Plus size={15} />
               </button>
-              <ApprovalModeMenu cwd={workspaceCwd} sessionId={activeSessionId} disabled={working || interactionPending} />
+              <ApprovalModeMenu cwd={workspaceCwd} sessionId={activeSessionId} disabled={working || interactionPending} noticeTarget={approvalNoticeTarget} />
             </div>
             <input ref={composer.fileInputRef} type="file" multiple className="hidden" onChange={composer.handleFilePick} />
             <div className="composer-toolbar-end ml-auto flex min-w-0 items-center justify-end gap-1.5">
@@ -399,14 +396,14 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
                     onClick={() => { void composer.handleSend().catch(() => undefined); }}
                     disabled={model.configuringModel || interactionPending || !model.selectedModel}
                     className={cn(
-                      "flex h-[var(--send-button-size)] w-[var(--send-button-size)] shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform,opacity] duration-fast ease-standard",
-                      (model.selectedModel && !model.configuringModel && !interactionPending) ? "bg-accent-fill text-accent-fg shadow-sm hover:opacity-90 active:scale-95" : "cursor-default bg-surface-2 text-muted",
+                      "flex h-[var(--send-button-size)] w-[var(--send-button-size)] shrink-0 items-center justify-center rounded-full [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-[background-color,color,transform,opacity] duration-fast ease-standard",
+                      (model.selectedModel && !model.configuringModel && !interactionPending) ? "bg-text text-bg hover:opacity-90 active:scale-95" : "cursor-default bg-surface-2 text-muted",
                     )}
                   >
                     <ArrowUp size={16} />
                   </button>
                 ) : (
-                  <button type="button" aria-label={t("conversation.stopGeneration")} title={t("conversation.stopGeneration")} onClick={() => void onAbort().catch(() => undefined)} className="flex h-[var(--send-button-size)] w-[var(--send-button-size)] shrink-0 items-center justify-center rounded-full bg-accent-fill text-accent-fg shadow-sm transition-[background-color,transform] duration-fast ease-standard hover:bg-error-fill active:scale-95">
+                  <button type="button" aria-label={t("conversation.stopGeneration")} title={t("conversation.stopGeneration")} onClick={() => void onAbort().catch(() => undefined)} className="flex h-[var(--send-button-size)] w-[var(--send-button-size)] shrink-0 items-center justify-center rounded-full [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 bg-text text-bg transition-[background-color,color,transform] duration-fast ease-standard hover:bg-error-fill hover:text-accent-fg active:scale-95">
                     <Square size={14} fill="currentColor" />
                   </button>
                 )
@@ -417,8 +414,8 @@ export function ConversationComposer({ workspaceCwd, status, activeSessionId, se
                   onClick={() => { void composer.handleSend().catch(() => undefined); }}
                   disabled={working || model.configuringModel || interactionPending || !model.selectedModel || (!activeSessionId && status === "connecting") || !canSend}
                   className={cn(
-                    "flex h-[var(--send-button-size)] w-[var(--send-button-size)] shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform,opacity] duration-fast ease-standard",
-                    (model.selectedModel && !model.configuringModel && !interactionPending && (activeSessionId || status !== "connecting") && canSend) ? "bg-accent-fill text-accent-fg shadow-sm hover:opacity-90 active:scale-95" : "cursor-default bg-surface-2 text-muted",
+                    "flex h-[var(--send-button-size)] w-[var(--send-button-size)] shrink-0 items-center justify-center rounded-full [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 transition-[background-color,color,transform,opacity] duration-fast ease-standard",
+                    (model.selectedModel && !model.configuringModel && !interactionPending && (activeSessionId || status !== "connecting") && canSend) ? "bg-text text-bg hover:opacity-90 active:scale-95" : "cursor-default bg-surface-2 text-muted",
                   )}
                 >
                   <ArrowUp size={16} />

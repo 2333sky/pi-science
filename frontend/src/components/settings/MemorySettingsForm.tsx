@@ -15,11 +15,11 @@ export function MemorySettingsForm({
 }) {
   const { t } = useTranslation();
   return (
-    <Section title={t("memory.title")}>
+    <Section variant="list">
       {value.reauthorizationRequired && (
         <p role="status" className="text-ui-caption text-muted">{t("memory.reauthorizationRequired")}</p>
       )}
-      <div className="divide-y divide-faint" aria-busy={busy}>
+      <div className="settings-section-list" aria-busy={busy}>
         {(["enabled", "proactive"] as const).map((field) => {
           const label = t(`memory.settingsSwitch.${field}`);
           return (

@@ -277,12 +277,13 @@ export function ModelControlMenu({
         renderTrigger={(triggerProps) => (
           <button
             {...triggerProps}
+            ref={triggerProps.ref}
             type="button"
             disabled={disabled}
             aria-label={labels.trigger}
             aria-describedby={summaryId}
             title={triggerSummary}
-            className="composer-model-trigger flex h-7 min-h-0 min-w-0 max-w-[420px] items-center gap-2 rounded-input px-2.5 text-left text-xs text-text outline-none transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50"
+            className="composer-model-trigger flex h-8 min-h-0 min-w-0 max-w-[420px] items-center gap-2 rounded-input px-2.5 text-left text-ui-label text-text outline-none transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span className={cn("composer-model-label min-w-0 truncate", needsModelSwitch && "text-warn-text")}>{modelLabel}</span>
             <span className="composer-model-effort shrink-0 whitespace-nowrap text-muted">{thinkingLabel}</span>

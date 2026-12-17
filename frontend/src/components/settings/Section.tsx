@@ -1,17 +1,32 @@
-/** Section wrapper shared by settings pages: a soft card with a hairline
- *  border and a compact header, keeping the settings surface quiet instead of
- *  stacking full-width dividers. */
-/** Unified studio card shared across settings pages: elevated crisp surface
- *  resting cleanly on the soft tinted settings canvas. */
-export function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+import type { ReactNode } from "react";
+import { cn } from "../../lib/ui";
+
+export function Section({
+  title,
+  actions,
+  variant = "plain",
+  children,
+}: {
+  title?: string;
+  actions?: ReactNode;
+  variant?: "plain" | "list" | "card";
+  children: ReactNode;
+}) {
+  const card = variant === "card";
   return (
-    <section className="settings-studio-card overflow-hidden rounded-card">
-      {title && (
-        <header className="flex shrink-0 items-center justify-between gap-card border-b border-faint px-5 py-3.5">
-          <h2 className="text-ui-body font-semibold tracking-[-0.015em] text-text">{title}</h2>
+    <section className={cn(card && "settings-studio-card overflow-hidden rounded-card")}>
+      {(title || actions) && (
+        <header className={cn(
+          "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
+          card ? "border-b border-faint px-5 py-3.5" : "mb-2",
+        )}>
+          {title && <h2 className={card ? "text-ui-body font-semibold tracking-[-0.015em] text-text" : "settings-section-heading"}>{title}</h2>}
+          {actions}
         </header>
       )}
-      <div className="px-5 py-4">{children}</div>
+      <div className={cn(card && "px-5 py-4", variant === "list" && "settings-section-list")}>
+        {children}
+      </div>
     </section>
   );
 }

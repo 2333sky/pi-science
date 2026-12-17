@@ -262,6 +262,8 @@ export interface NotebookPanelInspector {
 }
 
 export interface ArtifactInspector {
+  /** Read-only table extracted from an answer, without a workspace file. */
+  inlineTable?: boolean;
   variant: "artifact";
   title: string;
   filename: string;

@@ -1,5 +1,8 @@
-import { blankComposerDraftKey } from "../../lib/client/session-key";
-import { matchPath, Outlet, useBlocker, useLocation, useMatch, type BlockerFunction } from "react-router-dom";
+import { blankComposerKeyForLocation } from "../../lib/client/session-key";
+import { matchPath, Outlet, useLocation, useMatch } from "react-router-dom";
+import { registerNavigationGuard } from "../../lib/navigation-guard";
+import { useGuardedNavigation } from "./useGuardedNavigation";
+import { SettingsMovedSectionRedirect } from "../../components/settings/SettingsMovedSectionRedirect";
 import { lazy, Suspense, useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { useUiStore } from "../../lib/ui";
 import { RightPane } from "../../components/inspector/RightPane";
@@ -105,7 +108,8 @@ function InspectorTabsHost({
 }
 import { useTranslation } from "react-i18next";
 import { conversationSessionId } from "../../lib/conversation/session-route";
-import { rememberLastConversation } from "../../lib/conversation/last-conversation";
+import { readLastConversation, rememberLastConversation } from "../../lib/conversation/last-conversation";
+import { readResearchRoute, rememberLocationAsResearch } from "../../lib/conversation/research-return";
 
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
@@ -120,12 +124,6 @@ function workspaceForPath(pathname: string) {
   }
 }
 
-const blockWorkspaceExit: BlockerFunction = ({ currentLocation, nextLocation }) => {
-  const { inspectorTabs, inspectorOpen, inspectorMaximized } = useUiStore.getState();
-  return (inspectorTabs.length > 0 || inspectorOpen || inspectorMaximized)
-    && workspaceForPath(currentLocation.pathname) !== workspaceForPath(nextLocation.pathname);
-};
-
 export function ProjectsLayout() {
   const { t } = useTranslation();
   const contextPanelCollapsed = useUiStore((s) => s.contextPanelCollapsed);
@@ -138,7 +136,6 @@ export function ProjectsLayout() {
   const activeInspectorTabId = useUiStore((s) => s.activeInspectorTabId);
   const inspectorMaximized = useUiStore((s) => s.inspectorMaximized);
   const fileTreeOpen = useUiStore((s) => s.fileTreeOpen);
-  const closeInspector = useUiStore((s) => s.closeInspector);
   const setInspectorVisible = useUiStore((s) => s.setInspectorVisible);
   const setInspectorMaximized = useUiStore((s) => s.setInspectorMaximized);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
@@ -166,27 +163,40 @@ export function ProjectsLayout() {
   const isFilesPage = useMatch("/workspace/:cwd/files") !== null;
   const activeCwd = useWorkspaceCwd();
   const isWorkspace = !!activeCwd;
+  const shellRef = useRef<HTMLDivElement>(null);
   const isProjectsHome = !isWorkspace && location.pathname === "/";
   const drawerOpen = isWorkspace && narrowViewport && !contextPanelCollapsed;
   const workspaceRoot = activeCwd ? `/workspace/${encodeURIComponent(activeCwd)}` : "";
   const activeConversationSessionId = conversationSessionId(location.pathname);
   useEffect(() => {
-    if (activeCwd && activeConversationSessionId) rememberLastConversation(activeCwd, activeConversationSessionId);
-  }, [activeConversationSessionId, activeCwd]);
+    if (!activeCwd) return;
+    rememberLocationAsResearch(activeCwd, location);
+    if (activeConversationSessionId) rememberLastConversation(activeCwd, activeConversationSessionId);
+  }, [activeConversationSessionId, activeCwd, location]);
   const isBlankConversationRoute = isWorkspace && (
     location.pathname === workspaceRoot || location.pathname === `${workspaceRoot}/new`
   );
   const isConversationRoute = isBlankConversationRoute
     || (isWorkspace && location.pathname.startsWith(`${workspaceRoot}/session/`));
+  const isAuxiliaryWorkspaceRoute = isWorkspace && !isConversationRoute && !isFilesPage;
+  // Keep the initial shell off the agent runtime graph: resolve the auxiliary
+  // scope from the persisted source route and last-research fallback instead of
+  // subscribing to the session store.
+  const savedAuxiliaryRoute = activeCwd && isAuxiliaryWorkspaceRoute ? readResearchRoute(activeCwd) : null;
+  const auxiliaryReferenceScope = savedAuxiliaryRoute
+    ? savedAuxiliaryRoute.sessionId ?? savedAuxiliaryRoute.blankKey
+    : activeCwd && isAuxiliaryWorkspaceRoute ? readLastConversation(activeCwd) ?? undefined : undefined;
   const fileReferenceScope = activeConversationSessionId
-    ?? (activeCwd && isBlankConversationRoute ? blankComposerDraftKey(activeCwd, location.key) : undefined);
+    ?? (activeCwd && isBlankConversationRoute ? blankComposerKeyForLocation(activeCwd, location) : undefined)
+    ?? auxiliaryReferenceScope;
   const supportsFileTree = isWorkspace && !isFilesPage;
   const previewOnLeft = isWorkspace && previewPaneSide === "left";
   const hasActivePreview = !!activeInspectorTabId && inspectorTabs.length > 0;
   const showFileTree = supportsFileTree && fileTreeOpen;
   const shouldLoadFileTree = isConversationRoute || showFileTree;
-  const showPreviewControls = supportsFileTree && (isConversationRoute || showFileTree || hasActivePreview);
+  const showPreviewControls = supportsFileTree;
   const showPreviewPane = isWorkspace && inspectorOpen && (showFileTree || hasActivePreview);
+  const showFloatingPreviewControls = (showPreviewControls || (isWorkspace && hasActivePreview)) && !showPreviewPane;
   const clampSidebarWidth = (width: number) => Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width));
   const beginSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -214,29 +224,51 @@ export function ProjectsLayout() {
     setSidebarDragging(false);
   };
 
-  const workspaceExit = useBlocker(blockWorkspaceExit);
-  const settledWorkspaceExit = useRef<typeof workspaceExit | null>(null);
-  const cancelWorkspaceExit = () => {
-    if (workspaceExit.state !== "blocked") return;
-    settledWorkspaceExit.current = workspaceExit;
-    workspaceExit.reset();
-  };
-  // Keep the current route mounted until its inspector tabs have closed. A
-  // save already in flight keeps its original targets until it settles.
-  // Store updates can render before the router publishes reset or proceed.
+  const inspectorResolution = useRef<((allowed: boolean) => void) | null>(null);
+  useGuardedNavigation();
+
+  const cancelWorkspaceExit = useCallback(() => {
+    const resolve = inspectorResolution.current;
+    inspectorResolution.current = null;
+    resolve?.(false);
+  }, []);
+
+  // The shell owns the only router blocker. Pages register their own exit
+  // conditions here, and the shell resolves them in order; React Router only
+  // supports one active blocker.
+  useEffect(() => registerNavigationGuard({
+    id: "inspector-workspace-exit",
+    order: 100,
+    shouldBlock: ({ current, next }) => {
+      const { inspectorTabs, inspectorOpen, inspectorMaximized } = useUiStore.getState();
+      return (inspectorTabs.length > 0 || inspectorOpen || inspectorMaximized)
+        && workspaceForPath(current.pathname) !== workspaceForPath(next.pathname);
+    },
+    resolve: () => new Promise<boolean>((resolve) => {
+      inspectorResolution.current = resolve;
+      useUiStore.getState().closeInspector();
+      const state = useUiStore.getState();
+      if (state.inspectorTabs.length === 0 && !state.inspectorCloseRequest) {
+        inspectorResolution.current = null;
+        resolve(true);
+      }
+    }),
+  }), []);
+
+  // A save already in flight keeps its original targets until it settles.
   useLayoutEffect(() => {
-    if (workspaceExit.state !== "blocked") {
-      settledWorkspaceExit.current = null;
+    if (!inspectorResolution.current) return;
+    const { inspectorTabs, inspectorCloseRequest, closeInspector } = useUiStore.getState();
+    if (inspectorTabs.length === 0 && !inspectorCloseRequest) {
+      const resolve = inspectorResolution.current;
+      inspectorResolution.current = null;
+      resolve(true);
       return;
     }
-    if (settledWorkspaceExit.current === workspaceExit || inspectorCloseRequest?.saving) return;
-    closeInspector();
-    const current = useUiStore.getState();
-    if (!current.inspectorCloseRequest && current.inspectorTabs.length === 0) {
-      settledWorkspaceExit.current = workspaceExit;
-      workspaceExit.proceed();
-    }
-  }, [workspaceExit, inspectorCloseRequest, inspectorTabs, closeInspector]);
+    // A save or discard can remove some tabs and clear the request; keep
+    // asking about the rest instead of leaving the navigation blocked forever.
+    if (inspectorTabs.length > 0 && !inspectorCloseRequest) closeInspector();
+  }, [inspectorTabs, inspectorCloseRequest]);
 
   // Start fetching the preview shell as soon as a workspace opens. File
   // clicks can then render immediately instead of paying for the whole
@@ -322,15 +354,41 @@ export function ProjectsLayout() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen, closeContextPanel]);
 
+  useEffect(() => {
+    const shell = shellRef.current;
+    const viewport = window.visualViewport;
+    if (!isWorkspace || !shell || !viewport) return;
+    const updateViewport = () => {
+      // Mobile browsers can resize or pan only the visual viewport for the
+      // on-screen keyboard. Keep the workspace within that visible area.
+      if (viewport.scale === 1 && viewport.height < window.innerHeight - 1) {
+        shell.style.setProperty("--workspace-viewport-height", `${viewport.height}px`);
+        shell.style.top = `${viewport.offsetTop}px`;
+      } else {
+        shell.style.removeProperty("--workspace-viewport-height");
+        shell.style.removeProperty("top");
+      }
+    };
+    updateViewport();
+    viewport.addEventListener("resize", updateViewport);
+    viewport.addEventListener("scroll", updateViewport);
+    return () => {
+      viewport.removeEventListener("resize", updateViewport);
+      viewport.removeEventListener("scroll", updateViewport);
+      shell.style.removeProperty("--workspace-viewport-height");
+      shell.style.removeProperty("top");
+    };
+  }, [isWorkspace]);
+
   return (
-    <div className="relative flex h-dvh w-screen overflow-hidden bg-bg text-text">
+    <div ref={shellRef} className="relative flex h-[var(--workspace-viewport-height,100dvh)] w-screen overflow-hidden bg-bg text-text">
       <a href="#main-content" inert={drawerOpen} aria-hidden={drawerOpen || undefined} className="fixed left-3 top-3 z-[200] -translate-y-20 rounded-input bg-accent-fill px-3 py-2 text-sm text-accent-fg transition-transform focus:translate-y-0">
         {t("common.skipToContent", { defaultValue: "Skip to content" })}
       </a>
       {/* The project workbench is full-width; workspace routes retain navigation. */}
       {!isProjectsHome && isWorkspace && <>
-        {contextPanelCollapsed && <div data-workspace-sidebar-toggle-slot className="relative h-full w-12 shrink-0">
-          <button ref={toggleRef} type="button" aria-label={t("shell.expandContextPanel")} title={t("shell.expandContextPanel")} aria-controls="workspace-context-panel" aria-expanded={false} onClick={event => expandContextPanel(event.currentTarget)} className="absolute left-2 top-1.5 z-40 flex h-8 w-8 items-center justify-center rounded-input text-muted transition-colors hover:bg-surface-hover hover:text-text"><PanelLeftOpen size={18} /></button>
+        {contextPanelCollapsed && <div data-workspace-sidebar-toggle-slot className="absolute left-0 top-0 z-40 h-12 w-12 md:relative md:h-full md:shrink-0">
+          <button ref={toggleRef} type="button" aria-label={t("shell.expandContextPanel")} title={t("shell.expandContextPanel")} aria-controls="workspace-context-panel" aria-expanded={false} onClick={event => expandContextPanel(event.currentTarget)} className="absolute left-0 top-0 z-40 flex h-11 w-11 md:left-2 md:top-1.5 md:h-8 md:w-8 items-center justify-center rounded-input text-muted transition-colors hover:bg-surface-hover hover:text-text"><PanelLeftOpen size={18} /></button>
         </div>}
         <div data-context-panel-shade aria-hidden="true" hidden={!drawerOpen} onPointerDown={closeContextPanel} onMouseDown={(event) => event.preventDefault()} className={cn(!drawerOpen && "!hidden", "absolute inset-0 z-50 bg-black/45 md:hidden")} />
         <aside ref={panelRef} tabIndex={-1} id="workspace-context-panel" aria-label={t("sidebar.workspaceContent")} hidden={contextPanelCollapsed} className={cn(contextPanelCollapsed && "!hidden", "app-sidebar sidebar-enter absolute inset-y-0 left-0 z-[60] flex h-full shrink-0 flex-col overflow-hidden border-r border-faint md:relative md:z-auto")} style={{ width: sidebarDragWidth ?? sidebarWidth, maxWidth: "min(88vw, 420px)" }}>
@@ -344,7 +402,7 @@ export function ProjectsLayout() {
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-input px-2 py-1.5 text-left text-text transition-colors hover:bg-surface-hover"
                       aria-label={t("projects.switchProject")}
                     >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-input bg-accent-soft text-accent"><FolderOpen size={15} /></span>
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-input bg-surface-2 text-muted"><FolderOpen size={15} /></span>
                       <span className="min-w-0 flex-1 truncate text-ui-body font-semibold tracking-[-0.015em]">{workspacePathLeaf(activeCwd)}</span>
                       <ChevronDown size={15} className="shrink-0 text-muted" />
                     </button>
@@ -360,14 +418,14 @@ export function ProjectsLayout() {
                 onClick={openCommandPalette}
                 onPointerEnter={preloadCommandPalette}
                 onFocus={preloadCommandPalette}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-input border border-faint bg-surface-2 p-0 text-muted transition-colors hover:bg-surface-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-input p-0 text-muted transition-colors hover:bg-surface-hover hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <Search size={13} aria-hidden="true" />
               </button>
               <IconButton icon={ChevronsLeft} label={t("shell.collapseContextPanel")} title={t("shell.collapseContextPanel")} aria-controls="workspace-context-panel" aria-expanded={!contextPanelCollapsed} onClick={closeContextPanel} className="hover:bg-surface-hover" />
             </header>
             <Suspense fallback={<div role="status" className="min-h-0 flex-1 p-2 text-ui-label text-muted">{t("inspector.loading")}</div>}>
-              <SidebarMainArea key={activeCwd} cwd={activeCwd} supportsFileTree={supportsFileTree} />
+              <SidebarMainArea key={activeCwd} cwd={activeCwd} />
             </Suspense>
           </div>
             <div
@@ -399,7 +457,7 @@ export function ProjectsLayout() {
       </>}
 
       {/* Main */}
-      <main id="main-content" tabIndex={-1} inert={drawerOpen} aria-hidden={drawerOpen || undefined} className={cn(
+      <main id="main-content" tabIndex={-1} inert={drawerOpen} aria-hidden={drawerOpen || undefined} data-floating-preview-controls={showFloatingPreviewControls ? (supportsFileTree ? 2 : 1) : undefined} className={cn(
         "relative flex min-w-0 flex-1 flex-col overflow-hidden [container-type:inline-size]",
         showPreviewPane && inspectorMaximized && "hidden",
         previewOnLeft && "order-2",
@@ -407,7 +465,7 @@ export function ProjectsLayout() {
         <Outlet />
       </main>
 
-      {(showPreviewControls || (isWorkspace && hasActivePreview)) && !showPreviewPane && <PreviewPaneControls inert={drawerOpen} showFileTreeToggle={supportsFileTree} />}
+      {showFloatingPreviewControls && <PreviewPaneControls inert={drawerOpen} showFileTreeToggle={supportsFileTree} />}
 
       {/* Inspector — only in workspace context */}
       {(showPreviewPane || hasActivePreview || showFileTree) && (
@@ -488,6 +546,7 @@ export function ProjectsLayout() {
       {/* Settings dialog — floats above every page, one instance only */}
       {settingsOpen && (
         <Suspense fallback={null}>
+          <SettingsMovedSectionRedirect />
           <SettingsDialog />
         </Suspense>
       )}

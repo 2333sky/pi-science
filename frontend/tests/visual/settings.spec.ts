@@ -27,8 +27,8 @@ test("the General panel scrolls cleanly without backdrop blur", async ({ page })
   await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBeGreaterThanOrEqual(0);
   await panel.evaluate((element) => { element.scrollTop = 0; });
   await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBe(0);
-  await openSettingsTab(dialog, "Memory");
-  await expect(dialog.getByRole("tabpanel", { name: "Memory" })).toBeVisible();
+  await openSettingsTab(dialog, "Research memory");
+  await expect(dialog.getByRole("tabpanel", { name: "Research memory" })).toBeVisible();
 });
 
 test("settings navigation, model facts and saved compaction across viewports", async ({ page }, testInfo) => {
@@ -83,7 +83,8 @@ test("settings navigation, model facts and saved compaction across viewports", a
   }
   await dialog.getByRole("slider").fill("80");
   await expect(dialog.getByText("51,200 tokens", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Settings saved", { exact: true })).toBeVisible();
+  await expect.poll(() => threshold).toBe(80);
+  await expect(dialog.getByText("Settings saved", { exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Save context settings", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Manage models", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Model connections", exact: true })).toBeVisible();
@@ -99,7 +100,7 @@ test("native model catalog failures recover without showing an empty inventory",
   });
   await page.goto("/settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("tab", { name: "Model connections", exact: true }).click();
+  await openSettingsTab(dialog, "Model connections");
   await expect(dialog.getByRole("alert")).toContainText("Catalog unavailable");
   failed = false;
   await dialog.getByRole("button", { name: "Retry loading", exact: true }).click();
@@ -107,26 +108,27 @@ test("native model catalog failures recover without showing an empty inventory",
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 });
 
-test("Agent owns built-in capability guidance", async ({ page }, testInfo) => {
+test("capability guidance moved from Agent behavior to Research tools", async ({ page }, testInfo) => {
   const obsoleteRequests: string[] = [];
   page.on("request", (request) => {
     if (/\/api\/(settings\/(extensions)|agent-profiles)/.test(request.url())) obsoleteRequests.push(request.url());
   });
   await page.goto("/settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("tab", { name: "Agent behavior", exact: true }).click();
-  await dialog.locator("summary").filter({ hasText: "Built-in tools" }).click();
-  await expect(dialog.getByText(/no Pi extension installation is required/)).toBeVisible();
+  await openSettingsTab(dialog, "Agent behavior");
+  await expect(dialog.locator("summary").filter({ hasText: "Built-in tools" })).toHaveCount(0);
   await expect(dialog.getByRole("tab", { name: "Extensions", exact: true })).toHaveCount(0);
   await expect(dialog.getByText("Installed Extensions", { exact: true })).toHaveCount(0);
   expect(await dialog.getByRole("tabpanel").evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   const violations = (await new AxeBuilder({ page }).include('dialog[open], [role="dialog"]').analyze()).violations.filter((item) => item.impact === "critical" || item.impact === "serious");
   expect(violations).toEqual([]);
-  await dialog.screenshot({ path: testInfo.outputPath("agent-capabilities.png"), animations: "disabled" });
-  await openSettingsTab(dialog, "MCP connectors");
-  await expect(dialog.getByRole("tabpanel", { name: "MCP connectors", exact: true })).toBeVisible();
-  const mcpTab = dialog.getByRole("tab", { name: "MCP connectors", exact: true });
-  if (await mcpTab.isVisible()) await expect(mcpTab).toHaveAttribute("aria-selected", "true");
+  await dialog.screenshot({ path: testInfo.outputPath("agent-behavior.png"), animations: "disabled" });
+  for (const name of ["Skills", "MCP connectors", "Project environment", "Agent Capabilities"]) {
+    await expect(dialog.getByRole("tab", { name, exact: true })).toHaveCount(0);
+  }
+  await page.goto("/tools?section=environment");
+  await expect(page.getByRole("heading", { name: "Built-in tools", exact: true })).toBeVisible();
+  await expect(page.getByText(/no Pi extension installation is required/)).toBeVisible();
   expect(obsoleteRequests).toEqual([]);
 });
 
@@ -142,7 +144,7 @@ test("native web search settings save provider credentials and switches @accessi
   });
   await page.goto("/settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("tab", { name: "Web access", exact: true }).click();
+  await openSettingsTab(dialog, "Web access");
   await expect(dialog.getByRole("switch", { name: "Enable web search" })).toBeChecked();
   await dialog.getByRole("button", { name: /^Search provider:/ }).click();
   await page.getByRole("menuitemradio", { name: "Brave", exact: true }).click();
@@ -193,7 +195,8 @@ test("settings switches autosave and expose only applicable controls", async ({ 
   const compact = dialog.getByRole("switch", { name: "Automatic compaction", exact: true });
   await compact.uncheck();
   await expect(dialog.getByRole("slider")).toHaveCount(0);
-  await expect(dialog.getByRole("status").filter({ hasText: /^Settings saved$/ })).toBeVisible();
+  await expect.poll(() => compaction).toBe(false);
+  await expect(dialog.getByText("Settings saved", { exact: true })).toHaveCount(0);
   await openSettingsTab(dialog, "Web access");
   await expect(dialog.getByRole("switch", { name: "Enable web search", exact: true })).not.toBeChecked();
   await expect(dialog.getByRole("switch", { name: "Enable webpage and PDF reading", exact: true })).not.toBeChecked();
@@ -201,4 +204,61 @@ test("settings switches autosave and expose only applicable controls", async ({ 
   expect(web).toMatchObject({ search_enabled: false, fetch_enabled: false });
   await openSettingsTab(dialog, "Agent behavior");
   await expect(compact).not.toBeChecked();
+});
+
+test("mobile settings keep keyboard focus and the same draft across the desktop breakpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/settings/web-access", (route) => route.fulfill({
+    json: { web_access: { search_enabled: true, fetch_enabled: true, provider: "brave", api_keys: {} } },
+  }));
+  await page.goto("/settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const general = dialog.getByRole("tab", { name: "General & appearance" });
+  const progress = dialog.getByRole("tab", { name: "Status display" });
+  await general.focus();
+  await general.press("ArrowDown");
+  await expect(progress).toBeFocused();
+  await progress.press("Enter");
+  await expect(dialog.getByRole("tabpanel")).toBeFocused();
+
+  await openSettingsTab(dialog, "Web access");
+  const key = dialog.getByLabel("API key", { exact: true });
+  await key.fill("fixture-draft");
+  const host = await dialog.elementHandle();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(key).toHaveValue("fixture-draft");
+  await expect(dialog.getByRole("tab", { name: "Web access" })).toHaveAttribute("aria-selected", "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(key).toHaveValue("fixture-draft");
+  expect(await host?.evaluate((element) => element.isConnected)).toBe(true);
+  await dialog.getByRole("button", { name: "Back to settings" }).click();
+  await expect(dialog.getByRole("tab", { name: "Web access" })).toBeFocused();
+
+  await page.keyboard.press("Shift+Tab");
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(close).toBeFocused();
+  await key.focus();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("tab", { name: "Web access" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("settings restores focus to the content when desktop navigation becomes hidden", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const general = dialog.getByRole("tab", { name: "General & appearance" });
+  await general.click();
+  await general.focus();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("tabpanel")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Back to settings" })).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(general).toBeFocused();
 });

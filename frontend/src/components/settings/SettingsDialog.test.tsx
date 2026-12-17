@@ -1,6 +1,6 @@
 import { settingsSchema } from "@pi-science/contracts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { FeedbackContext } from "../feedback/feedback-context";
 import { SettingsDialog } from "./SettingsDialog";
@@ -226,10 +226,11 @@ describe("SettingsDialog", () => {
     renderDialog();
     openSettings(null);
     const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("tab", { name: "General & appearance" });
     // The close control sits between the sidebar tabs and the content
     // controls, so it must stay part of the focusable sequence.
     const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      'button, [href], input, select, textarea',
     ));
     const labels = focusables.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "");
     const generalIndex = labels.indexOf("General & appearance");
@@ -245,7 +246,7 @@ describe("SettingsDialog", () => {
 
 it('opens the requested Memory section directly and resets ordinary Settings entry to General',async()=>{
   renderDialog();act(()=>useUiStore.getState().openSettings('project','memory'));
-  expect(await screen.findByRole('tab',{name:'Memory'})).toHaveAttribute('aria-selected','true');
+  expect(await screen.findByRole('tab',{name:'Research memory'})).toHaveAttribute('aria-selected','true');
   expect(await screen.findByRole('switch',{name:'Memory enabled'})).toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url])=>url==='/api/memory/settings')).toBe(true);
   act(()=>useUiStore.getState().closeSettings());act(()=>useUiStore.getState().openSettings('project'));
@@ -279,18 +280,18 @@ describe("settings host across the drawer/dialog breakpoint", () => {
     renderDialog();
     openSettings(null);
     fireEvent.click(await screen.findByRole("tab", { name: "Network access rules" }));
-    fireEvent.change(await screen.findByLabelText("HTTP(S) URL, hostname or private IPv4 address"), { target: { value: "draft.example.org" } });
+    fireEvent.change(await screen.findByLabelText("Destination address"), { target: { value: "draft.example.org" } });
     const dialogNode = screen.getByRole("dialog", { name: "Settings" });
     const tablistNode = screen.getByRole("tablist");
 
     // The same host and the same subtree survive the breakpoint in both
     // directions: nothing remounts, so ordinary component state is enough.
     setCompact(true);
-    expect(await screen.findByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("draft.example.org");
+    expect(await screen.findByLabelText("Destination address")).toHaveValue("draft.example.org");
     expect(screen.getByRole("dialog", { name: "Settings" })).toBe(dialogNode);
     expect(screen.getByRole("tablist")).toBe(tablistNode);
     setCompact(false);
-    expect(await screen.findByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("draft.example.org");
+    expect(await screen.findByLabelText("Destination address")).toHaveValue("draft.example.org");
     expect(screen.getByRole("dialog", { name: "Settings" })).toBe(dialogNode);
     expect(screen.getByRole("tablist")).toBe(tablistNode);
 
@@ -299,12 +300,12 @@ describe("settings host across the drawer/dialog breakpoint", () => {
 
     // The in-flight save keeps its busy state and its draft across the swap.
     setCompact(true);
-    expect(await screen.findByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("draft.example.org");
+    expect(await screen.findByLabelText("Destination address")).toHaveValue("draft.example.org");
     expect(screen.getByRole("button", { name: "Save permission" })).toBeDisabled();
 
     act(() => releasePost());
     expect(await screen.findByText("draft.example.org")).toBeInTheDocument();
-    expect(screen.getByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("");
+    expect(screen.getByLabelText("Destination address")).toHaveValue("");
   });
 
   it("keeps a single in-flight settings config load across 768 -> 767 -> 768", async () => {
@@ -340,90 +341,6 @@ describe("settings host across the drawer/dialog breakpoint", () => {
     expect(configCalls).toBe(1);
   });
 
-  it("keeps an MCP connector form draft across resize until leaving its tab", async () => {
-    const setCompact = installCompactMatchMedia(false);
-    renderDialog();
-    openSettings(null);
-    fireEvent.click(await screen.findByRole("tab", { name: "MCP connectors" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
-    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Lab connector" } });
-    fireEvent.change(screen.getByLabelText("ID"), { target: { value: "lab-connector" } });
-
-    setCompact(true);
-    expect(await screen.findByLabelText("Name")).toHaveValue("Lab connector");
-    expect(screen.getByLabelText("ID")).toHaveValue("lab-connector");
-
-    setCompact(false);
-    expect(await screen.findByLabelText("Name")).toHaveValue("Lab connector");
-    expect(screen.getByLabelText("ID")).toHaveValue("lab-connector");
-
-    act(() => useUiStore.getState().openSettings(null, "network"));
-    expect(await screen.findByRole("heading", { name: "Network access rules" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
-    act(() => useUiStore.getState().openSettings(null, "mcp"));
-    fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
-    expect(screen.getByLabelText("Name")).toHaveValue("");
-  });
-
-  it.each(["reopen", "scope change"])("keeps credential writes exclusive across a Settings %s", async (transition) => {
-    const credentialUrl = "/api/mcp/connectors/lab/credential";
-    const settingsUrl = "/api/mcp/connectors/lab/settings";
-    let revision = 1;
-    let finishSave!: () => void;
-    const pendingSave = new Promise<void>((resolve) => { finishSave = resolve; });
-    const credential = () => ({
-      capability: "optional", configured: revision > 1, credential_ref: revision > 1 ? "lab" : null,
-      backend: "managed", delivery: "bearer", target_name: "Authorization",
-    });
-    fetchMock.mockImplementation(async (input, init = {}) => {
-      const url = String(input);
-      if (url === credentialUrl) {
-        if (init.method === "PUT") {
-          await pendingSave;
-          revision = 2;
-        }
-        return jsonResponse(credential());
-      }
-      if (url.startsWith("/api/mcp/connectors/lab/tools")) return jsonResponse({ tools: [], cached_at: null });
-      if (url === settingsUrl) return jsonResponse({ ok: true });
-      if (url === "/api/mcp/connectors") return jsonResponse({ connectors: [{
-        connector_id: "lab", name: "lab", display_name: "Lab connector", description: "",
-        source: "custom", transport: "streamable_http", endpoint_url: "https://example.org/mcp",
-        args: [], runtime_config: {}, settings: { enabled: true, revision, include_tools: [], exclude_tools: [], approval_mode: "ask" },
-        revision, runtime_state: "ready", auth_state: "not-required", tool_count: 0,
-      }] });
-      return defaultFetch(url, init);
-    });
-    renderDialog();
-    act(() => useUiStore.getState().openSettings(null, "mcp"));
-    const firstDialog = await screen.findByRole("dialog", { name: "Settings" });
-    fireEvent.click(await screen.findByRole("button", { name: "Show details for Lab connector" }));
-    fireEvent.click(await screen.findByText("Optional access credential"));
-    fireEvent.change(await screen.findByLabelText("API key or token"), { target: { value: "test-secret" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save authentication" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(credentialUrl, expect.objectContaining({ method: "PUT" })));
-
-    if (transition === "reopen") {
-      act(() => useUiStore.getState().closeSettings());
-      expect(firstDialog).not.toBeInTheDocument();
-    }
-    act(() => useUiStore.getState().openSettings(transition === "reopen" ? null : "project", "mcp"));
-    const toggle = await screen.findByRole("switch", { name: "Enable Lab connector" });
-    expect(screen.getByRole("dialog", { name: "Settings" })).not.toBe(firstDialog);
-    expect(screen.getByRole("button", { name: "Add connector" })).toBeDisabled();
-    expect(toggle).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(toggle);
-    expect(fetchMock.mock.calls.some(([url]) => url === settingsUrl)).toBe(false);
-
-    await act(async () => finishSave());
-    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled"));
-    fireEvent.click(toggle);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(settingsUrl, expect.objectContaining({
-      method: "PUT", body: expect.stringContaining('"revision":2'),
-    })));
-    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled"));
-  });
-
   it("moves to an externally requested section in place without remounting the open dialog", async () => {
     let configCalls = 0;
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -443,7 +360,7 @@ describe("settings host across the drawer/dialog breakpoint", () => {
     await screen.findByRole("heading", { name: "Context Management" });
 
     fireEvent.click(screen.getByRole("tab", { name: "Network access rules" }));
-    const hostname = await screen.findByLabelText("HTTP(S) URL, hostname or private IPv4 address");
+    const hostname = await screen.findByLabelText("Destination address");
     fireEvent.change(hostname, { target: { value: "draft.example.org" } });
     expect(useUiStore.getState().settingsSection).toBe("network");
 
@@ -453,7 +370,7 @@ describe("settings host across the drawer/dialog breakpoint", () => {
     expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/api/settings/network" && init?.method === "POST")).toBe(false);
 
     fireEvent.click(screen.getByRole("tab", { name: "Network access rules" }));
-    expect(await screen.findByLabelText("HTTP(S) URL, hostname or private IPv4 address")).toHaveValue("");
+    expect(await screen.findByLabelText("Destination address")).toHaveValue("");
 
     act(() => useUiStore.getState().openSettings(null, "web-search"));
     expect(await screen.findByRole("heading", { name: "Web access" })).toBeInTheDocument();

@@ -16,7 +16,8 @@ describe("context settings drafts", () => {
     expect(screen.getByText("6,400 tokens")).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(true, 95));
-    expect(await screen.findByText("Settings saved")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument());
+    expect(screen.queryByText("Settings saved")).not.toBeInTheDocument();
   });
   it("keeps a failed draft retryable and never reports success", async () => {
     const onSave = vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValueOnce(undefined);
@@ -27,7 +28,8 @@ describe("context settings drafts", () => {
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Settings saved")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument());
+    expect(screen.queryByText("Settings saved")).not.toBeInTheDocument();
     expect(onSave).toHaveBeenLastCalledWith(false, 85);
   });
 });

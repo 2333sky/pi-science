@@ -13,7 +13,7 @@ it("writes the switch to the server and asks the caller to reload", async () => 
   const onSaved = vi.fn(async () => undefined);
   render(<CitationAutoVerifySettings enabled={false} onSaved={onSaved} />);
   const toggle = screen.getByRole("switch", { name: "Citation verification" });
-  expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(toggle).not.toBeChecked();
 
   mock.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, citation_auto_verify: true })));
   fireEvent.click(toggle);
@@ -28,5 +28,5 @@ it("keeps the switch position and shows the reason when saving fails", async () 
   fireEvent.click(screen.getByRole("switch", { name: "Citation verification" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("storage failed");
   expect(onSaved).not.toHaveBeenCalled();
-  expect(screen.getByRole("switch", { name: "Citation verification" })).toHaveAttribute("aria-checked", "false");
+  expect(screen.getByRole("switch", { name: "Citation verification" })).not.toBeChecked();
 });

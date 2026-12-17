@@ -2,6 +2,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router-dom";
+import { FeedbackProvider } from "../feedback/FeedbackProvider";
+import { useGuardedNavigation } from "../../app/layout/useGuardedNavigation";
 import { queryClient } from "../../lib/client/query-client";
 import i18n from "../../i18n";
 import { mcpConnectorsKey } from "../../lib/settings";
@@ -501,6 +504,87 @@ describe("MCPTab", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
+  describe("deleting connectors while editing", () => {
+    async function mockDeletion(status = 200) {
+      const { connectors } = await (await defaultFetch("/api/mcp/connectors")).json();
+      const [paperSearch] = connectors;
+      let listed = [
+        paperSearch,
+        {
+          ...paperSearch,
+          connector_id: "mcp-second",
+          name: "second",
+          display_name: "Second Server",
+          settings: { ...paperSearch.settings, connector_id: "mcp-second" },
+        },
+      ];
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (init?.method === "DELETE" && url.startsWith("/api/mcp/connectors/")) {
+          if (status !== 200) return jsonResponse({ error: "Delete failed" }, status);
+          listed = listed.filter((connector) => url !== `/api/mcp/connectors/${connector.connector_id}`);
+          return jsonResponse({ ok: true });
+        }
+        if (url === "/api/mcp/connectors" && (!init?.method || init.method === "GET")) {
+          return jsonResponse({ connectors: listed });
+        }
+        return defaultFetch(input, init);
+      });
+    }
+
+    async function openEditor(dirty: boolean) {
+      renderTab(null);
+      fireEvent.click(await screen.findByRole("button", { name: "Show details for Paper Search" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      if (dirty) fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsaved name" } });
+    }
+
+    it.each([false, true])("closes the editor after deleting its connector (dirty: %s)", async (dirty) => {
+      await mockDeletion();
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
+      await openEditor(dirty);
+
+      fireEvent.click(screen.getByRole("button", { name: "Delete Paper Search" }));
+
+      expect(confirm).toHaveBeenCalledWith("Delete Paper Search and close its editor? Unsaved changes will be discarded.");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Show details for Paper Search" })).not.toBeInTheDocument());
+      expect(screen.queryByRole("heading", { name: "Edit connector" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    });
+
+    it.each([false, true])("preserves the draft if deletion is cancelled or fails (confirmed: %s)", async (confirmed) => {
+      await mockDeletion(500);
+      vi.stubGlobal("confirm", vi.fn(() => confirmed));
+      await openEditor(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Delete Paper Search" }));
+
+      if (confirmed) {
+        expect(await screen.findByText("Delete failed")).toHaveAttribute("role", "alert");
+      } else {
+        expect(fetchMock).not.toHaveBeenCalledWith("/api/mcp/connectors/mcp-paper-search", expect.objectContaining({ method: "DELETE" }));
+      }
+      expect(screen.getByRole("button", { name: "Delete Paper Search" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
+    });
+
+    it("preserves the draft when another connector is deleted", async () => {
+      await mockDeletion();
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
+      await openEditor(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Show details for Second Server" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete Second Server" }));
+
+      expect(confirm).toHaveBeenCalledWith("Delete Second Server?");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Show details for Second Server" })).not.toBeInTheDocument());
+      expect(screen.getByRole("heading", { name: "Edit connector" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Name")).toHaveValue("Unsaved name");
+    });
+  });
+
   it.each([false, true])("preserves advanced settings when editing a connector (change endpoint: %s)", async (changeEndpoint) => {
     const [base] = (await (await defaultFetch("/api/mcp/connectors")).json()).connectors;
     const connector = {
@@ -814,4 +898,63 @@ describe("MCPTab", () => {
     releaseCreate();
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Add connector" })).not.toBeInTheDocument());
   });
+});
+
+it("confirms before leaving an unsaved connector form", async () => {
+  function GuardHost() {
+    useGuardedNavigation();
+    return <Outlet />;
+  }
+  const router = createMemoryRouter([{
+    element: <GuardHost />,
+    children: [
+      { path: "/workspace/proj/tools", element: <MCPTab workspaceCwd="proj" /> },
+      { path: "/workspace/proj/session/s1", element: <h1>Session</h1> },
+    ],
+  }], { initialEntries: ["/workspace/proj/tools"] });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <FeedbackProvider>
+        <RouterProvider router={router} />
+      </FeedbackProvider>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Lab connector" } });
+  await act(async () => router.navigate("/workspace/proj/session/s1"));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("Discard unsaved connector changes?");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspace/proj/tools"));
+  expect(screen.getByLabelText("Name")).toHaveValue("Lab connector");
+
+  await act(async () => router.navigate("/workspace/proj/session/s1"));
+  const second = await screen.findByRole("alertdialog");
+  fireEvent.click(within(second).getByRole("button", { name: "Discard changes" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspace/proj/session/s1"));
+});
+
+
+it("confirms before Add connector closes a dirty draft", async () => {
+  function GuardHost() {
+    useGuardedNavigation();
+    return <MCPTab workspaceCwd="proj" />;
+  }
+  const router = createMemoryRouter([{ path: "/", element: <GuardHost /> }]);
+  render(<QueryClientProvider client={queryClient}><FeedbackProvider><RouterProvider router={router} /></FeedbackProvider></QueryClientProvider>);
+
+  const add = await screen.findByRole("button", { name: "Add connector" });
+  fireEvent.click(add);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "An unsaved connector" } });
+  fireEvent.click(add);
+  const first = await screen.findByRole("alertdialog");
+  fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Name")).toHaveValue("An unsaved connector");
+
+  fireEvent.click(add);
+  const second = await screen.findByRole("alertdialog");
+  fireEvent.click(within(second).getByRole("button", { name: "Discard changes" }));
+  await waitFor(() => expect(screen.queryByLabelText("Name")).not.toBeInTheDocument());
 });

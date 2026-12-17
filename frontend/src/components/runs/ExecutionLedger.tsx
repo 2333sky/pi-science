@@ -49,14 +49,14 @@ export function ExecutionLedger({
               type="button"
               aria-expanded={expanded}
               onClick={() => onToggle(run.execution_id)}
-              className="group flex w-full min-w-0 items-start gap-2 p-4 text-left transition-colors aria-[expanded=false]:hover:bg-surface-hover aria-expanded:bg-surface-selected dark:aria-expanded:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              className="group flex w-full min-w-0 items-start gap-2 p-4 text-left transition-colors aria-[expanded=false]:hover:bg-surface-hover aria-expanded:bg-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
             >
               <span className="mt-0.5 shrink-0">
                 <ExecutionStatusIcon status={run.status} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-ui-body font-semibold text-text">{label}</span>
-                <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-ui-caption tabular-nums text-muted">
+                <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[12px] leading-4 tabular-nums text-muted">
                   <span>{t(`runs.status.${run.status}`)}</span>
                   <span className="min-w-0 break-words">
                     {tool && tool !== label ? tool : t(`runs.kind.${run.kind}`)}

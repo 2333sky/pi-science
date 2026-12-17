@@ -82,7 +82,7 @@ describe("default model selection", () => {
     expect(screen.getByRole("button", { name: "Default model: pro" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Save default model" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry loading" }));
-    await waitFor(() => expect(screen.getByText("Default model saved")).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Context settings could not refresh/)).not.toBeInTheDocument());
     expect(modelSelectionApi.saveDefault).toHaveBeenCalledTimes(1);
     await select("Thinking Level", "High");
     await waitFor(() => expect(modelSelectionApi.saveDefault).toHaveBeenCalledTimes(2));

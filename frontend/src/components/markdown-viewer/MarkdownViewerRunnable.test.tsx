@@ -55,7 +55,7 @@ describe("MarkdownViewer runnable code across streaming frames", () => {
     expect(execute).toHaveBeenCalledTimes(1);
 
     await act(async () => { resolveRun(RESULT); });
-    await waitFor(() => expect(screen.getByText("42")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("42", { selector: "[data-quote-exclude] pre" })).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
   });
 
@@ -144,7 +144,7 @@ describe("MarkdownViewer runnable code across streaming frames", () => {
     expect(screen.queryByText("42")).toBeNull();
 
     await act(async () => { resolveSecond({ ...RESULT, stdout: "2\n" }); });
-    await waitFor(() => expect(screen.getByText("2")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("2", { selector: "[data-quote-exclude] pre" })).toBeInTheDocument());
   });
 
   it("keeps a pending run with its fence when a replacement prepends another fence", async () => {

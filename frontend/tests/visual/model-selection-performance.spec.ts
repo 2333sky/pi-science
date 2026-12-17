@@ -39,9 +39,10 @@ test("10,000-model default picker stays responsive while context settings stall 
   await expect(page.getByRole("menuitemradio")).toHaveCount(1);
   const searchReadyMs = Date.now() - searchStart;
   await page.getByRole("menuitemradio", { name: "Model 09999", exact: true }).click();
-  await expect(dialog.getByText("Default model saved", { exact: true })).toBeVisible();
+  await expect.poll(() => writes).toBe(1);
+  await expect(trigger).toHaveAccessibleName("Default model: Model 09999");
+  await expect(trigger).toBeEnabled();
   expect(defaults.model).toBe(models[9999].id);
-  expect(writes).toBe(1);
   // The acknowledged selection stays committed even when the optional
   // compatibility/context projection subsequently fails.
   release();

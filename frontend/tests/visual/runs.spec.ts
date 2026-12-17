@@ -111,7 +111,7 @@ test("conversation-scoped history, append pagination, and inline evidence @acces
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
 
-  await page.getByRole("link", { name: "Back to conversation" }).click();
+  await page.getByRole("link", { name: "Back to research" }).click();
   await expect(page).toHaveURL(`${root}/session/${VISUAL_SESSION}`);
 });
 
@@ -139,17 +139,18 @@ test("file provenance links straight to a historical execution", async ({ page }
     json: { path, versions: [{ path, version: 2, ts: 1_760_000_000, tool: "analyze", sessionId: other, executionId: "exec-0", content: "Captured evidence" }] },
   }));
   await page.goto(`${root}/session/${VISUAL_SESSION}`);
-  await page.locator("#workspace-context-panel").getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Show file tree", exact: true }).click();
   const tree = page.getByRole("region", { name: "Workspace file tree" });
   await tree.getByRole("button", { name: "analysis", exact: true }).click();
   await tree.getByRole("button", { name: "report.md", exact: true }).click();
-  await page.getByRole("button", { name: "Version history" }).click();
+  await page.getByRole("button", { name: "More file actions" }).click();
+  await page.getByRole("menuitem", { name: "Version history", exact: true }).click();
   await page.getByRole("button", { name: "exec-0", exact: true }).click();
   await expect(page).toHaveURL(`${root}/runs?execution=exec-0`);
   await expect(picker(page)).toHaveText(otherConversation);
   await expect(page.getByRole("region", { name: "Execution details" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Analysis 0\b/ })).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("link", { name: "Back to conversation" }).click();
+  await page.getByRole("link", { name: "Back to research" }).click();
   await expect(page).toHaveURL(`${root}/session/${VISUAL_SESSION}`);
 });
 
@@ -166,15 +167,19 @@ test("Ask Agent opens the owning conversation with its original draft and no sen
   await page.getByRole("button", { name: "1 failed execution in this session" }).click();
   await expect(page.getByRole("heading", { name: "Executions", exact: true })).toBeVisible();
   await selectConversation(page, startingConversation);
-  await page.getByRole("link", { name: "Back to conversation" }).click();
+  await page.getByRole("link", { name: "Back to research" }).click();
   await expect(composer).toHaveValue("B's unsent draft");
 
   // Move from B to A without a reload so the existing draft remains in memory.
   await page.getByRole("button", { name: "Markdown rendering demo", exact: true }).click();
   await expect(page).toHaveURL(`${root}/session/${VISUAL_SESSION}`);
+  // Wait for the composer to bind to A's empty draft before typing; the URL
+  // can change a frame before React re-renders the composer's draft key.
+  await expect(composer).toHaveValue("");
   await composer.fill("A's unsent draft");
   await page.getByRole("button", { name: "0 executions in this session" }).click();
   await selectConversation(page, otherConversation);
+  await expect(page.getByText("125 recorded executions")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search executions" }).fill("analysis-0");
   await page.getByRole("button", { name: /Analysis 0\b/ }).click();
   await expect(page.getByText("Incomplete log · Recorded preview")).toBeVisible();

@@ -19,7 +19,11 @@ const scrollGate = vi.hoisted(() => ({
 vi.mock("react-virtuoso", async () => {
   const React = await import("react");
   const Virtuoso = React.forwardRef(function Virtuoso(
-    { data, itemContent }: { data: unknown[]; itemContent: (index: number, item: unknown) => React.ReactNode },
+    { data, itemContent, computeItemKey }: {
+      data: unknown[];
+      itemContent: (index: number, item: unknown) => React.ReactNode;
+      computeItemKey: (index: number, item: unknown) => React.Key;
+    },
     ref: React.Ref<unknown>,
   ) {
     const [window, setWindow] = React.useState({ start: 0, size: 2 });
@@ -35,7 +39,7 @@ vi.mock("react-virtuoso", async () => {
       <>
         {data.slice(window.start, window.start + window.size).map((item, offset) => {
           const index = window.start + offset;
-          return <div key={index}>{itemContent(index, item)}</div>;
+          return <div key={computeItemKey(index, item)}>{itemContent(index, item)}</div>;
         })}
       </>
     );

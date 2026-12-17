@@ -17,8 +17,9 @@ const virtualTree = vi.hoisted(() => ({
 vi.mock("react-virtuoso", async () => {
   const { useImperativeHandle, useState } = await import("react");
   return {
-    Virtuoso: <T,>({ data, itemContent, ref }: {
+    Virtuoso: <T,>({ data, itemContent, computeItemKey, ref }: {
       data: T[];
+      computeItemKey: (index: number, item: T) => React.Key;
       itemContent: (index: number, item: T) => React.ReactNode;
       ref: React.Ref<{ scrollToIndex: (location: { index: number }) => void }>;
     }) => {
@@ -33,7 +34,7 @@ vi.mock("react-virtuoso", async () => {
       const visible = virtualTree.windowSize ? data.slice(start, start + virtualTree.windowSize) : data;
       return <>{visible.map((item, index) => {
         const rowIndex = start + index;
-        return <div key={rowIndex}>{itemContent(rowIndex, item)}</div>;
+        return <div key={computeItemKey(rowIndex, item)}>{itemContent(rowIndex, item)}</div>;
       })}</>;
     },
   };
@@ -142,6 +143,32 @@ describe("FileBrowser", () => {
     expect(files.search).toHaveBeenCalledWith("proj", "report", expect.any(AbortSignal));
     fireEvent.click(result);
     await vi.waitFor(() => expect(useUiStore.getState().inspectorData).toMatchObject({ path: "results/final/report.csv", cwd: "proj" }));
+  });
+
+  it("shows a retryable error for a failed search instead of an empty result", async () => {
+    files.directory.mockResolvedValueOnce({ entries: [], breadcrumbs: [] });
+    files.search.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([
+      { name: "report.csv", path: "report.csv", isDir: false, size: 1, modified: 1 },
+    ]);
+    render(<FileBrowser cwd="proj" embedded mode="page" />);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search files by name or type" }), { target: { value: "report" } });
+    expect(await screen.findByText("Unable to search files")).toBeInTheDocument();
+    expect(screen.queryByText("No files to show")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: /report\.csv/ })).toBeInTheDocument();
+    expect(screen.queryByText("Unable to search files")).not.toBeInTheDocument();
+  });
+
+  it("separates an empty search result from an empty directory", async () => {
+    files.directory.mockResolvedValueOnce({ entries: [], breadcrumbs: [] });
+    files.search.mockResolvedValueOnce([]);
+    render(<FileBrowser cwd="proj" embedded mode="page" />);
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search files by name or type" }), { target: { value: "missing" } });
+    expect(await screen.findByText("No matching files")).toBeInTheDocument();
+    expect(screen.queryByText("No files to show")).not.toBeInTheDocument();
   });
 
   it("highlights the file currently shown in the preview pane", async () => {
@@ -306,6 +333,40 @@ describe("FileBrowser", () => {
     }
   });
 
+  it.each(["pane", "sidebar"] as const)("ignores stale listings during concurrent folder toggles in %s mode", async (mode) => {
+    const entry = (path: string, isDir = false): FileListEntry => ({
+      path, name: path.split("/").at(-1)!, isDir, size: 1, modified: 1,
+    });
+    type Listing = { entries: FileListEntry[]; breadcrumbs: [] };
+    let resolveOld!: (value: Listing) => void;
+    let resolveNew!: (value: Listing) => void;
+    let resolveOther!: (value: Listing) => void;
+    const oldListing = new Promise<Listing>((resolve) => { resolveOld = resolve; });
+    const newListing = new Promise<Listing>((resolve) => { resolveNew = resolve; });
+    const otherListing = new Promise<Listing>((resolve) => { resolveOther = resolve; });
+    const rootEntries = [entry("a", true), entry("b", true)];
+    files.sidebar.mockResolvedValue(rootEntries);
+    let visits = 0;
+    files.directory.mockImplementation(async (_cwd: string, path: string) => {
+      if (!path) return { entries: rootEntries, breadcrumbs: [] };
+      if (path === "b") return otherListing;
+      return visits++ ? newListing : oldListing;
+    });
+    render(<FileBrowser cwd="proj" embedded mode={mode} />);
+    const a = await screen.findByRole("button", { name: "a" });
+    const b = screen.getByRole("button", { name: "b" });
+    fireEvent.click(a);
+    fireEvent.click(b);
+    fireEvent.click(a);
+    fireEvent.click(a);
+    await act(async () => resolveNew({ entries: [entry("a/fresh.txt")], breadcrumbs: [] }));
+    await act(async () => resolveOther({ entries: [entry("b/other.txt")], breadcrumbs: [] }));
+    await act(async () => resolveOld({ entries: [entry("a/stale.txt")], breadcrumbs: [] }));
+    expect(screen.getByRole("button", { name: "fresh.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "other.txt" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "stale.txt" })).not.toBeInTheDocument();
+  });
+
   it("keeps newer tree navigation focused when an earlier End target mounts", async () => {
     virtualTree.windowSize = 2;
     virtualTree.deferScroll = true;
@@ -429,6 +490,45 @@ describe("FileBrowser", () => {
       "dir10", "file2.csv", "file10.csv",
     ]);
     expect(screen.getByRole("button", { name: "dir2" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("clears a failed root load when a later background refresh succeeds", async () => {
+    vi.useFakeTimers();
+    files.sidebar.mockRejectedValueOnce(new Error("offline"));
+    render(<FileBrowser cwd="proj" embedded />);
+
+    await act(async () => {});
+    expect(screen.getByText("Unable to load files")).toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(screen.queryByText("Unable to load files")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "work" })).toBeInTheDocument();
+  });
+
+  it("ignores a stale root failure after a newer listing succeeds", async () => {
+    let rejectFirst!: (error: Error) => void;
+    files.sidebar.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirst = reject; }));
+    render(<FileBrowser cwd="proj" embedded />);
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+    expect(await screen.findByRole("button", { name: "work" })).toBeInTheDocument();
+
+    await act(async () => rejectFirst(new Error("offline")));
+    expect(screen.queryByText("Unable to load files")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "work" })).toBeInTheDocument();
+  });
+
+  it("keeps the existing listing when a refresh fails", async () => {
+    render(<FileBrowser cwd="proj" embedded />);
+    await screen.findByRole("button", { name: "work" });
+
+    files.sidebar.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+    await act(async () => {});
+
+    expect(screen.getByRole("button", { name: "work" })).toBeInTheDocument();
+    expect(screen.queryByText("Unable to load files")).not.toBeInTheDocument();
   });
 
   it("pauses embedded requests while inactive and refreshes immediately when shown again", async () => {
@@ -1072,6 +1172,7 @@ describe("FileBrowser download menu", () => {
 
 describe("FileBrowser tree keyboard navigation", () => {
   it("supports ArrowRight/ArrowLeft expand/collapse/parent, Home/End, typeahead, and inline input isolation", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     files.directory.mockReset().mockImplementation(async (_cwd: string, subdir: string) => {
       if (!subdir) {
         return {
@@ -1111,6 +1212,7 @@ describe("FileBrowser tree keyboard navigation", () => {
     fireEvent.keyDown(alpha, { key: "ArrowRight" });
     const nested = await screen.findByRole("button", { name: "nested.py" }, { timeout: 500 });
     expect(alpha).toHaveAttribute("aria-expanded", "true");
+    await act(async () => vi.advanceTimersByTimeAsync(256));
 
     fireEvent.keyDown(alpha, { key: "ArrowRight" });
     expect(nested).toHaveFocus();
@@ -1124,8 +1226,16 @@ describe("FileBrowser tree keyboard navigation", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "zebra.csv" }), { clientX: 20, clientY: 20 });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }, { timeout: 500 }));
     const renameInput = await screen.findByRole("textbox", { name: "Rename" }, { timeout: 500 });
+    expect(screen.getByRole("tree").querySelector("[inert]")).toBeInTheDocument();
+    fireEvent.change(renameInput, { target: { value: "zebra-edited.csv" } });
     fireEvent.keyDown(renameInput, { key: "Home" });
     fireEvent.keyDown(renameInput, { key: "a" });
     expect(renameInput).toHaveFocus();
+
+    await act(async () => vi.advanceTimersByTimeAsync(256));
+    expect(screen.getByRole("tree").querySelector("[inert]")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Rename" })).toBe(renameInput);
+    expect(renameInput).toHaveFocus();
+    expect(renameInput).toHaveValue("zebra-edited.csv");
   });
 });

@@ -23,7 +23,7 @@ async function openSidebarFile(page: import("@playwright/test").Page, testInfo: 
   // embedded tree. Scoping to the panel element guarantees the click lands on
   // the real file browser row, not on the conversation's artifact strip
   // (which would render report.md without the panel being involved).
-  await page.locator("#workspace-context-panel").getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Show file tree", exact: true }).click();
   const tree = page.getByRole("region", { name: "Workspace file tree" });
   await tree.getByRole("button", { name: "analysis", exact: true }).click();
   const fileRow = tree.getByRole("button", { name: "report.md" });
@@ -34,7 +34,7 @@ async function openSidebarFile(page: import("@playwright/test").Page, testInfo: 
 test("sidebar file opens the inspector with a markdown preview", async ({ page }, testInfo) => {
   await openSidebarFile(page, testInfo);
   await expect(page.getByRole("tabpanel").locator('[data-variant="file"]')).toBeVisible();
-  await expect(page.getByText("Fold change report")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("Fold change report")).toBeVisible();
   // The composer stays usable with the inspector open — the same state the
   // former separate file-preview / with-composer tests both captured. They
   // were fully redundant (identical layout and assertions on the settled
@@ -43,12 +43,12 @@ test("sidebar file opens the inspector with a markdown preview", async ({ page }
   await screenshot(page, "inspector-file-preview.png");
 });
 
-import { previewFiles } from "./fixtures/preview-files";
+import { previewFiles, previewPdf } from "./fixtures/preview-files";
 
 test("focus preserves the document and returns to the expanded workspace", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop") && testInfo.project.name !== "wide", "focus is a desktop action");
   await openSidebarFile(page, testInfo);
-  await expect(page.getByText("Fold change report")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText("Fold change report")).toBeVisible();
   const viewport = page.getByRole("tabpanel").locator("[data-preview-viewport]");
   await viewport.dispatchEvent("wheel", { deltaY: -48, ctrlKey: true, cancelable: true });
   await chooseLayout(page, "Expand preview panel");
@@ -93,11 +93,11 @@ test("representative ordinary and scientific previews share responsive chrome", 
   });
   await page.goto(workspaceRoute(VISUAL_CWD));
   await waitForConversationSettled(page);
-  await page.locator("#workspace-context-panel").getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Show file tree", exact: true }).click();
   const tree = page.getByRole("region", { name: "Workspace file tree" });
   for (const name of Object.keys(previewFiles)) {
     if (!(await tree.isVisible())) {
-      await page.locator("#workspace-context-panel").getByRole("button", { name: "Files", exact: true }).click();
+      await page.getByRole("button", { name: "Show file tree", exact: true }).click();
     }
     await tree.getByRole("button", { name, exact: true }).click();
     const panel = page.getByRole("tabpanel").filter({ has: page.locator('[data-variant="file"]') });
@@ -178,6 +178,9 @@ test("tab actions keep a hidden draft, preserve pins, and leave an open file tre
   await list.getByRole("searchbox").fill("sample-3");
   await list.getByRole("button", { name: "sample-3.txt", exact: true }).click();
   await expect(tabs.getByRole("tab", { name: "sample-3.txt", selected: true })).toBeVisible();
+  const textViewport = page.getByRole("tabpanel").locator("[data-preview-viewport]");
+  await expect(textViewport).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(textViewport.locator("div:has(> pre > code)")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 
   await page.getByRole("button", { name: "Edit file", exact: true }).click();
   const draft = page.getByRole("textbox", { name: "Edit sample-3.txt" });
@@ -264,7 +267,10 @@ test("Chinese toolbar responds to pane width with a left preview and right file 
   const tree = page.getByRole("region", { name: "工作区文件树" });
   await expect(tree).toBeVisible();
   await expect(toolbar.getByRole("button", { name: "预览", exact: true })).toHaveAttribute("aria-pressed", "true");
-  expect((await tree.boundingBox())!.x).toBeGreaterThan((await panel.boundingBox())!.x);
+  const treeBox = (await tree.boundingBox())!;
+  const tabBarBox = (await page.locator(".preview-tab-bar").boundingBox())!;
+  expect(treeBox.x).toBeGreaterThan((await panel.boundingBox())!.x);
+  expect(treeBox.y).toBeCloseTo(tabBarBox.y);
   expect(await toolbar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
@@ -278,9 +284,16 @@ test.describe("touch input", () => {
     await page.getByRole("button", { name: /report\.md/ }).first().tap();
     const preview = page.getByRole("dialog", { name: "Open file previews", exact: true });
     const treeShow = preview.getByRole("button", { name: "Show file tree" });
-    expect((await treeShow.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const tabBar = preview.locator(".preview-tab-bar");
+    const tabBarBox = (await tabBar.boundingBox())!;
+    const toggleBox = (await treeShow.boundingBox())!;
+    expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+    expect(toggleBox.y).toBeGreaterThanOrEqual(tabBarBox.y);
+    expect(toggleBox.y + toggleBox.height).toBeLessThanOrEqual(tabBarBox.y + tabBarBox.height);
     await treeShow.tap();
     const tree = preview.getByRole("region", { name: "Workspace file tree" });
+    await expect(tree).toBeVisible();
+    expect((await tree.boundingBox())!.y).toBeCloseTo(tabBarBox.y + tabBarBox.height);
     await tree.getByRole("button", { name: "README.md", exact: true }).tap();
     const files = preview.getByRole("button", { name: "Files 2", exact: true });
     expect((await files.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -292,28 +305,11 @@ test.describe("touch input", () => {
   });
 });
 
-function pdfFocusFixture() {
-  const stream = "BT /F1 20 Tf 30 160 Td (PDF focus test) Tj ET";
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-  ];
-  let pdf = "%PDF-1.4\n";
-  const offsets = [0];
-  objects.forEach((object, index) => { offsets.push(pdf.length); pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; });
-  const xref = pdf.length;
-  pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return pdf;
-}
-
 test("iframe keyboard navigation contains focus and prioritizes native dialogs", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-light", "browsing-context keyboard regression");
   const files = {
     "focus.html": { mime: "text/html", data: '<!doctype html><html><body><input aria-label="Embedded input"><button onclick="document.querySelector(\'dialog\').showModal()">Open embedded dialog</button><dialog><input aria-label="Dialog input"><button onclick="this.closest(\'dialog\').close()">Close dialog</button></dialog></body></html>' },
-    "focus.pdf": { mime: "application/pdf", data: pdfFocusFixture() },
+    "focus.pdf": previewPdf,
   };
   await page.route("**/api/files**", async (route) => {
     const url = new URL(route.request().url());
@@ -330,7 +326,7 @@ test("iframe keyboard navigation contains focus and prioritizes native dialogs",
   });
   await page.goto(workspaceRoute(VISUAL_CWD));
   await waitForConversationSettled(page);
-  await page.locator("#workspace-context-panel").getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Show file tree", exact: true }).click();
   const tree = page.getByRole("region", { name: "Workspace file tree" });
   await tree.getByRole("button", { name: "focus.html", exact: true }).click();
   await chooseLayout(page, "Focus file");
@@ -429,8 +425,7 @@ for (const newConversation of [false, true]) {
     const initialPath = new URL(page.url()).pathname;
     const input = page.getByRole("combobox", { name: "Message", exact: true });
     await input.fill("Keep this chat draft");
-    const sidebar = page.locator("#workspace-context-panel");
-    await sidebar.getByRole("button", { name: "Files", exact: true }).click();
+    await page.getByRole("button", { name: "Show file tree", exact: true }).click();
     await page.getByRole("region", { name: "Workspace file tree" }).getByRole("button", { name: "sample.svg", exact: true }).click();
     await chooseLayout(page, "Expand preview panel");
     const image = page.getByRole("img", { name: "sample.svg", exact: true });

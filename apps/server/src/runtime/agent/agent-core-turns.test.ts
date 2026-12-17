@@ -690,6 +690,9 @@ describe("agent-core product turns", () => {
   }, 45000);
   it("keeps cancellation and timing in cold history when stopping before the model replies", async () => {
     const { cwd, id, service, core, requests } = await fixture("hold-first");
+    // Keep the fixture's 100ms recovery probe from racing the explicit abort.
+    // The held provider response lets this test exercise normal cancellation.
+    vi.stubEnv("PI_SCIENCE_EVENT_WATCHDOG_MS", "0");
     expect(
       await service.command(id, cwd, "prompt", {
         message: "stop before reply",

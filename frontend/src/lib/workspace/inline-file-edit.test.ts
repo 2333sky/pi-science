@@ -183,7 +183,7 @@ describe("projectEditRows", () => {
     const projected = projectEditRows(rows, renameDraft({ path: "work/data.csv", isDir: false }));
     expect(projected).toEqual([
       { kind: "entry", row: rows[0] },
-      { kind: "editor", indent: 1 },
+      { kind: "editor", indent: 1, replaces: rows[1] },
       { kind: "entry", row: rows[2] },
     ]);
   });
